@@ -298,3 +298,28 @@ table.rec td.kg small { display: block; font-weight: 400; font-size: 11.5px; col
 .daybars .db i { width: 100%; max-width: 22px; border-radius: 4px; background: color-mix(in srgb, var(--run) 35%, transparent); display: block; }
 .daybars .db.on i { background: var(--run); }
 .daybars .db span { font-size: 11px; color: var(--muted); }
+/* Progress → Overview */
+.ovsub { text-align: center; font-size: 12.5px; color: var(--muted); margin: -2px 0 10px; }
+.loc { display: grid; grid-template-columns: 56px 1fr; gap: 8px 10px; align-items: center; font-size: 12.5px; }
+.loc .lb { color: var(--muted); }
+.loc .bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--surface2); }
+.loc .bar i { display: block; height: 100%; }
+.loc .tx { margin-top: -4px; font-size: 12px; color: var(--muted); }
+.loclegend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+.loclegend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.kpi div { background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-width: 0; }
+.kpi b { display: block; font-size: 20px; font-weight: 600; white-space: nowrap; }
+.kpi span { display: block; font-size: 12px; color: var(--muted); }
+.kpi em { display: block; font-style: normal; font-size: 12px; margin-top: 4px; color: var(--muted); }
+.kpi em.up { color: var(--accent); }
+.sechd { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 6px; }
+.sechd h3 { margin: 0; }
+.mg { display: grid; grid-template-columns: 72px 1fr 34px; gap: 10px; align-items: center; margin: 9px 0; font-size: 13.5px; }
+.mg .tr { position: relative; height: 10px; background: var(--surface2); border-radius: 999px; }
+.mg .tr i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--accent); }
+.mg .tr s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); opacity: .55; border-radius: 2px; }
+.mg b { text-align: right; font-weight: 600; }
+.mgkey { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.mgkey .k1 { display: inline-block; width: 14px; height: 8px; border-radius: 999px; background: var(--accent); margin-right: 5px; }
+.mgkey .k2 { display: inline-block; width: 2px; height: 12px; background: var(--text); opacity: .55; margin-right: 6px; vertical-align: -2px; }

@@ -9,13 +9,14 @@ import { convertHevy } from './hevy.js';
 import { lineChart, barChart, legend, LOC_COLORS, chartTap } from './charts.js';
 import { muscleVolume, muscleFigure, shadeLegend, musclesOf, MUSCLE_NAMES } from './muscles.js';
 import { searchExercises } from './search.js';
+import { overview, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
 
 // ---------- state ----------
 const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], meta: {} };
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v2.15';
+const APP_VERSION = 'v2.16';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -660,8 +661,7 @@ function livePbs(s, e, ex) {
 
 // ---------- muscle map card ----------
 // A set counts when it was done: reps, a hold (seconds) or a distance.
-const countSets = (e, ex) => (ex.format === 'hold' ? (e.sets || []).filter(x => (x.sec || x.secR || x.secL) > 0).length
-  : ex.format === 'dist' ? (e.sets || []).filter(x => x.m > 0).length : workingSets(e, ex).length);
+const countSets = countedSets; // shared with Overview so both count sets the same way
 function musclesCard(sessions, title, thresholds, unit, extra = '') {
   const vol = muscleVolume(sessions, exById, countSets);
   const total = Object.values(vol).reduce((a, b) => a + b, 0);
@@ -749,6 +749,46 @@ routes.rundone = function rundone(id) {
   <div class="actions"><button class="btn primary wide" data-act="runDone">Done</button></div></div>`;
 };
 
+// ---------- PROGRESS → OVERVIEW (this period vs the one before) ----------
+function overviewHtml() {
+  const days = ui.ovDays === 90 ? 90 : 30;
+  const { windows: w, cur, prev } = overview(S.sessions, S.runs, exById, today(), days);
+  const range = ([a, b]) => `${fmtShort(a)} – ${fmtShort(b)}`;
+  const hm = sec => { if (sec == null) return '–'; const m = Math.round(sec / 60), h = Math.floor(m / 60); return h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+  // Change vs the period before: up in colour, down neutral grey (never red).
+  const delta = (d, fmt = v => v) => (d > 0 ? `<em class="up" data-d="${d}">+${fmt(d)}</em>` : d < 0 ? `<em data-d="${d}">−${fmt(-d)}</em>` : '<em data-d="0">no change</em>');
+  const kpi = (val, label, d) => `<div><b>${val}</b><span>${label}</span>${d}</div>`;
+  const km1 = v => +v.toFixed(1);
+  const paceD = cur.easyPace != null && prev.easyPace != null ? Math.round(prev.easyPace - cur.easyPace) : null;
+  const paceTxt = paceD == null ? '' : paceD > 0 ? `<em class="up" data-d="${paceD}">${paceD} s faster</em>` : paceD < 0 ? `<em data-d="${paceD}">${-paceD} s slower</em>` : '<em data-d="0">no change</em>';
+  const locBar = loc => {
+    const total = Object.values(loc).reduce((a, b) => a + b, 0);
+    return `<div class="bar">${total ? LOCS.filter(l => loc[l]).map(l => `<i style="width:${(loc[l] / total * 100).toFixed(1)}%;background:${LOC_COLORS[l]}" title="${l} ${loc[l]}"></i>`).join('') : ''}</div>`;
+  };
+  const max = Math.max(1, ...GROUPS_SHOWN.flatMap(g => [cur.groups[g], prev.groups[g]]));
+  return `
+  ${chips('ovDays', [[30, '1 month'], [90, '3 months']], days).replace('class="chips"', 'class="chips center"')}
+  <p class="ovsub">${range(w.cur)} vs ${range(w.prev)}</p>
+  <section class="card ov-where"><h3>Where you trained</h3>
+    <div class="loc">
+      <span class="lb">Now</span>${locBar(cur.loc)}<span></span><span class="tx" data-k="cur">${whereLabel(cur.loc)}</span>
+      <span class="lb">Before</span>${locBar(prev.loc)}<span></span><span class="tx" data-k="prev">${whereLabel(prev.loc)}</span>
+    </div>
+    <div class="loclegend">${LOCS.map(l => `<span><i style="background:${LOC_COLORS[l]}"></i>${l}</span>`).join('')}</div>
+  </section>
+  <section class="card ov-lift"><h3>Lifting</h3>
+    <div class="kpi">${kpi(cur.sessions, 'sessions', delta(cur.sessions - prev.sessions))}${kpi(cur.liftSets, 'working sets', delta(cur.liftSets - prev.liftSets))}${kpi(hm(cur.timeSec), 'time', cur.timeSec == null && prev.timeSec == null ? '' : delta(Math.round(((cur.timeSec || 0) - (prev.timeSec || 0)) / 60) * 60, hm))}</div>
+  </section>
+  <section class="card ov-run run-theme"><h3>Running</h3>
+    <div class="kpi">${kpi(cur.runs, 'runs', delta(cur.runs - prev.runs))}${kpi(km1(cur.km), 'km', delta(km1(cur.km - prev.km)))}${kpi(cur.easyPace == null ? '–' : fmtDur(cur.easyPace), 'easy pace /km', paceTxt)}</div>
+  </section>
+  <section class="card ov-groups"><div class="sechd"><h3>Muscle groups</h3><span class="muted small">sets incl. core &amp; mobility</span></div>
+    ${GROUPS_SHOWN.map(g => `<div class="mg" data-g="${g}"><span>${g}</span><div class="tr"><i style="width:${(cur.groups[g] / max * 100).toFixed(1)}%"></i><s style="left:${(prev.groups[g] / max * 100).toFixed(1)}%"></s></div><b>${cur.groups[g]}</b></div>`).join('')}
+    <div class="mgkey"><span><span class="k1"></span>Now</span><span><span class="k2"></span>Before (${prevTotal(prev)})</span></div>
+  </section>`;
+}
+const prevTotal = st => `${GROUPS_SHOWN.reduce((a, g) => a + st.groups[g], 0)} sets`;
+
 // ---------- PROGRESS ----------
 routes.progress = function progress() {
   const usage = {};
@@ -831,7 +871,7 @@ routes.progress = function progress() {
   const wkStart = lastWeeks(wkOff + 1)[0];
   const wkSessions = doneSessions().filter(s => weekKey(s.start) === wkStart);
   const muscleBlock = musclesCard(wkSessions, 'Muscles', [3, 6, 9], 'sets', chips('mweek', [[0, 'This week'], [1, 'Last week']], wkOff) + `<p class="muted small">Week of ${fmtShort(wkStart)} · ${wkSessions.length} session${wkSessions.length === 1 ? '' : 's'}</p>`);
-  const tab = ui.ptab === 'running' ? 'running' : 'lifts';
+  const tab = ['running', 'overview'].includes(ui.ptab) ? ui.ptab : 'lifts';
   let body;
   if (tab === 'lifts') body = `
   <h2 class="sect">Exercise progress</h2>
@@ -853,8 +893,9 @@ routes.progress = function progress() {
     ${lineChart([{ name: 'pace', color: 'var(--run)', points: paces }], { yLabel: 'min/km', yFmt: v => fmtDur(v), invert: true, cornerNote: 'faster ↑', steps: [5, 10, 15, 30, 60, 120] })}
     <div class="legend shapes">${[['dot', 'Outdoor'], ['hollow', 'Treadmill'], ['ring', 'Race']].filter(([k]) => shapesShown.has(k)).map(([k, l]) => `<span><i class="${k}"></i>${l}</span>`).join('')}</div>
   </section></div>`;
+  else if (tab === 'overview') body = overviewHtml();
   return `<header class="top"><h1>Progress</h1></header>
-  <div class="tabs">${[['lifts', 'Lifting'], ['running', 'Running']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''} ${k === 'running' ? 'run' : ''}" data-act="ptab" data-k="${k}">${l}</button>`).join('')}</div>
+  <div class="tabs">${[['lifts', 'Lifting'], ['running', 'Running'], ['overview', 'Overview']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''} ${k === 'running' ? 'run' : ''}" data-act="ptab" data-k="${k}">${l}</button>`).join('')}</div>
   ${body}
   ${pickerHtml()}${histHtml()}`;
 };
@@ -1056,6 +1097,7 @@ const actions = {
     } else if (name === 'histFilter') ui.histFilter = v;
     else if (name === 'progMetric') ui.progMetric = v;
     else if (name === 'paceView') ui.paceView = v;
+    else if (name === 'ovDays') ui.ovDays = +v;
     else if (name === 'mview') ui.mview = v;
     else if (name === 'mweek') ui.mweek = +v;
     else if (name.startsWith('rir:')) {

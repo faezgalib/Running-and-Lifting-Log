@@ -15,6 +15,7 @@ import { musclesOf, MUSCLE_NAMES } from '../js/muscles.js';
 import { parseDur, fmtDur, parseRest } from '../js/util.js';
 import { muscleVolume } from '../js/muscles.js';
 import { niceAxis } from '../js/charts.js';
+import { overview, periods, whereLabel } from '../js/overview.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -151,6 +152,44 @@ function unitTests() {
   check('farther than this month → "Your longest run this month." (treadmill counts)', runVerdict(run('n', '2026-11-20T07:00', 9, 80, 'Treadmill'), past).title === 'Your longest run this month.');
   check('first run of a month is not "longest this month"', runVerdict(run('n', '2026-12-01T07:00', 3, 30), past).title === 'Every step matters.');
   check('otherwise → "Every step matters."', runVerdict(run('n', '2026-11-20T07:00', 4, 40), past).title === 'Every step matters.');
+
+  section('Overview: numbers match the data (hand-checked)');
+  {
+    const X = { bench: { ...classify('Bench Press (Dumbbell)'), id: 'bench' }, rdl: { ...classify('Romanian Deadlift (Dumbbell)'), id: 'rdl' },
+      plank: { ...classify('Plank'), id: 'plank' }, bridge: { ...classify('Single Leg Glute Bridge'), id: 'bridge' },
+      crunch: { ...classify('Crunch'), id: 'crunch' }, knees: { ...classify('High Knees'), id: 'knees' } };
+    const S = (id, start, end, location, entries, status = 'done') => ({ id, start, end, location, status, entries: entries.map(([exId, sets]) => ({ exId, sets })) });
+    const n = (k, set) => Array.from({ length: k }, () => ({ ...set }));
+    const sessions = [
+      S('s1', '2026-11-28T07:00', '2026-11-28T08:00', 'Home', [['bench', n(3, { w: 16, r: 10 })], ['plank', n(2, { sec: 60 })], ['knees', n(2, { r: 20 })]]),
+      S('s2', '2026-11-10T07:00', '2026-11-10T07:45', 'Offshore', [['rdl', n(2, { w: 20, r: 10 })], ['bridge', n(2, { rR: 30, rL: 30 })], ['crunch', n(3, { r: 15 })]]),
+      S('s3', '2026-10-30T07:00', null, 'Gym', [['bench', n(1, { w: 16, r: 8 })]]),
+      S('s4', '2026-10-29T07:00', '2026-10-29T08:30', 'Gym', [['bench', n(2, { w: 16, r: 9 })]]),
+      S('s5', '2026-09-30T06:00', '2026-09-30T06:30', 'Home', [['rdl', n(1, { w: 18, r: 10 })]]),
+      S('s6', '2026-09-29T06:00', '2026-09-29T07:00', 'Home', [['bench', n(5, { w: 14, r: 10 })]]),
+      S('s7', '2026-11-20T06:00', null, 'Home', [['bench', n(4, { w: 16, r: 10 })]], 'active'),
+    ];
+    const runs = [
+      { id: 'r1', date: '2026-11-27T06:00', type: 'Easy', distKm: 6, durSec: 2880, location: 'Home' },
+      { id: 'r2', date: '2026-11-15T06:00', type: 'Easy', distKm: 4, durSec: 1800, location: 'Offshore' },
+      { id: 'r3', date: '2026-11-01T06:00', type: 'Tempo', distKm: 5, durSec: 1500, location: 'Offshore' },
+      { id: 'r4', date: '2026-10-20T06:00', type: 'Easy', distKm: 5, durSec: 2500, location: 'Home' },
+      { id: 'r5', date: '2026-11-29T06:00', type: 'Easy', distKm: 9, durSec: 3000, location: 'Home' },
+    ];
+    const o = overview(sessions, runs, id => X[id], '2026-11-28', 30);
+    check('1 month = 30 Oct–28 Nov vs 30 Sep–29 Oct (both ends included)', JSON.stringify(periods('2026-11-28', 30)) === JSON.stringify({ cur: ['2026-10-30', '2026-11-28'], prev: ['2026-09-30', '2026-10-29'] }), JSON.stringify(periods('2026-11-28', 30)));
+    check('sessions: 3 now (active session ignored), 2 before', o.cur.sessions === 3 && o.prev.sessions === 2, `${o.cur.sessions}/${o.prev.sessions}`);
+    check('working sets = lifts only, like Home: 6 now, 3 before', o.cur.liftSets === 6 && o.prev.liftSets === 3, `${o.cur.liftSets}/${o.prev.liftSets}`);
+    check('time: 1h 45m now (session without end skipped), 2h before', o.cur.timeSec === 6300 && o.prev.timeSec === 7200, `${o.cur.timeSec}/${o.prev.timeSec}`);
+    check('muscle groups now: Chest 4, Legs 4 (RDL + glute bridge), Core 5 (plank + crunch); high knees not counted', o.cur.groups.Chest === 4 && o.cur.groups.Legs === 4 && o.cur.groups.Core === 5 && o.cur.groups.Back === 0 && o.cur.groups.Arms === 0 && o.cur.groups.Shoulders === 0, JSON.stringify(o.cur.groups));
+    check('muscle groups before: Chest 2, Legs 1', o.prev.groups.Chest === 2 && o.prev.groups.Legs === 1, JSON.stringify(o.prev.groups));
+    check('runs: 3 now (future run ignored), 15 km; 1 before, 5 km', o.cur.runs === 3 && o.cur.km === 15 && o.prev.runs === 1 && o.prev.km === 5, JSON.stringify([o.cur.runs, o.cur.km, o.prev.runs, o.prev.km]));
+    check('easy pace = easy time ÷ easy km: 7:48 now, 8:20 before (tempo left out)', o.cur.easyPace === 468 && o.prev.easyPace === 500, `${o.cur.easyPace}/${o.prev.easyPace}`);
+    check('where: now Home 2 · Gym 1 · Offshore 3, before Home 2 · Gym 1', JSON.stringify(o.cur.loc) === JSON.stringify({ Home: 2, Gym: 1, Offshore: 3 }) && JSON.stringify(o.prev.loc) === JSON.stringify({ Home: 2, Gym: 1, Offshore: 0 }), JSON.stringify([o.cur.loc, o.prev.loc]));
+    check('where labels: "Offshore and Home", "Mostly Home", "All Gym", "No training"', whereLabel(o.cur.loc) === 'Offshore and Home' && whereLabel(o.prev.loc) === 'Mostly Home' && whereLabel({ Home: 0, Gym: 3, Offshore: 0 }) === 'All Gym' && whereLabel({ Home: 0, Gym: 0, Offshore: 0 }) === 'No training');
+    const o3 = overview(sessions, runs, id => X[id], '2026-11-28', 90);
+    check('3 months: 31 Aug–28 Nov, includes the older sessions', o3.windows.cur[0] === '2026-08-31' && o3.cur.sessions === 6 && o3.cur.liftSets === 14, `${o3.windows.cur} ${o3.cur.sessions} ${o3.cur.liftSets}`);
+  }
 
   section('Duration typing');
   const cases = { '003000': '30:00', '3000': '30:00', '4530': '45:30', '13000': '1:30:00', '45': '45:00', '45:30': '45:30', '1:30:00': '1:30:00' };
@@ -343,7 +382,7 @@ async function browserTests() {
     check('reps-only exercise shows its most reps', /Most reps in one set/.test(await p.locator('.sheetbody').innerText()) && /\d+ reps/.test(await p.locator('table.rec').innerText()));
     await back(); await back();
     await tab('Progress');
-    check('Progress tabs are Lifting | Running', (await p.locator('.tabs button').allInnerTexts()).join('|') === 'Lifting|Running');
+    check('Progress tabs are Lifting | Running | Overview', (await p.locator('.tabs button').allInnerTexts()).join('|') === 'Lifting|Running|Overview');
     check('Exercise progress comes before Weekly overview', /Exercise progress[\s\S]*Weekly overview/i.test((await p.locator('h2.sect').allInnerTexts()).join(' ')));
     await p.click('.selectbtn'); await p.fill('#pickq', 'goblet');
     const found = await p.locator('.pick span:first-child').allInnerTexts();
@@ -496,6 +535,56 @@ async function browserTests() {
     await p.click('button[data-act=checkUpdate]'); await p.waitForTimeout(300);
     check('Check for updates while offline says "No internet"', (await p.locator('.toast').allInnerTexts()).some(t => /No internet/.test(t)));
     await ctx.setOffline(false);
+    section('Overview on screen matches the data');
+    {
+      // A fresh phone with hand-made sessions and runs, dated relative to today; the screen must show the hand-counted numbers.
+      const c = await browser.newContext({ viewport: { width: 400, height: 860 } });
+      const q = await c.newPage();
+      q.on('pageerror', e => errors.push(e.message));
+      await q.goto(URL); await q.waitForSelector('.hero');
+      await q.evaluate(() => new Promise((res, rej) => {
+        const pad = v => String(v).padStart(2, '0');
+        const d = (off, hm = '07:00') => { const t = new Date(); t.setDate(t.getDate() + off); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${hm}`; };
+        const r = indexedDB.open('lift-run-journey');
+        r.onsuccess = () => {
+          const t = r.result.transaction(['exercises', 'sessions', 'runs'], 'readwrite');
+          t.objectStore('exercises').getAll().onsuccess = ev => {
+            const id = name => ev.target.result.find(e => e.name === name).id;
+            const bench = id('Bench Press (Dumbbell)'), rdl = id('Romanian Deadlift (Dumbbell)'), plank = id('Plank'), bridge = id('Single Leg Glute Bridge');
+            const n = (k, set) => Array.from({ length: k }, () => ({ ...set }));
+            const ss = t.objectStore('sessions'), rs = t.objectStore('runs');
+            ss.put({ id: 'o1', start: d(0), end: d(0, '08:00'), location: 'Home', status: 'done', entries: [{ exId: bench, sets: n(3, { w: 16, r: 10 }) }, { exId: plank, sets: n(2, { sec: 60 }) }] });
+            ss.put({ id: 'o2', start: d(-18), end: d(-18, '07:45'), location: 'Offshore', status: 'done', entries: [{ exId: rdl, sets: n(2, { w: 20, r: 10 }) }, { exId: bridge, sets: n(2, { rR: 30, rL: 30 }) }] });
+            ss.put({ id: 'o3', start: d(-29), end: null, location: 'Gym', status: 'done', entries: [{ exId: bench, sets: n(1, { w: 16, r: 8 }) }] });
+            ss.put({ id: 'o4', start: d(-30), end: d(-30, '08:30'), location: 'Gym', status: 'done', entries: [{ exId: bench, sets: n(2, { w: 16, r: 9 }) }] });
+            ss.put({ id: 'o5', start: d(-59), end: d(-59, '07:30'), location: 'Home', status: 'done', entries: [{ exId: rdl, sets: n(1, { w: 18, r: 10 }) }] });
+            ss.put({ id: 'o6', start: d(-60), end: d(-60, '08:00'), location: 'Home', status: 'done', entries: [{ exId: bench, sets: n(5, { w: 14, r: 10 }) }] });
+            rs.put({ id: 'q1', date: d(-1, '06:00'), type: 'Easy', distKm: 6, durSec: 2880, location: 'Home' });
+            rs.put({ id: 'q2', date: d(-13, '06:00'), type: 'Easy', distKm: 4, durSec: 1800, location: 'Offshore' });
+            rs.put({ id: 'q3', date: d(-27, '06:00'), type: 'Tempo', distKm: 5, durSec: 1500, location: 'Offshore' });
+            rs.put({ id: 'q4', date: d(-39, '06:00'), type: 'Easy', distKm: 5, durSec: 2500, location: 'Home' });
+          };
+          t.oncomplete = res; t.onerror = rej;
+        };
+      }));
+      await q.reload(); await q.waitForSelector('.hero');
+      await q.click('.tabbar a:has-text("Progress")'); await q.click('.tabs button:has-text("Overview")'); await q.waitForSelector('.ov-lift');
+      const kpis = async sel => q.locator(`${sel} .kpi > div`).evaluateAll(ds => ds.map(x => `${x.querySelector('b').textContent}|${x.querySelector('em')?.textContent ?? ''}`));
+      const lift = await kpis('.ov-lift'), run = await kpis('.ov-run');
+      check('screen: sessions 3 (+1), working sets 6 (+3), time 1h 45m (−15m)', lift.join(' ; ') === '3|+1 ; 6|+3 ; 1h 45m|−15m', lift.join(' ; '));
+      check('screen: runs 3 (+2), 15 km (+10), easy pace 7:48 (32 s faster)', run.join(' ; ') === '3|+2 ; 15|+10 ; 7:48|32 s faster', run.join(' ; '));
+      const groups = await q.locator('.ov-groups .mg').evaluateAll(ms => ms.map(m => `${m.dataset.g}=${m.querySelector('b').textContent}`));
+      check('screen: muscle groups Legs 4, Chest 4, Core 2 (glute bridge and plank included)', groups.join(',') === 'Legs=4,Back=0,Chest=4,Shoulders=0,Arms=0,Core=2', groups.join(','));
+      check('screen: "before" total 3 sets (Chest 2 + Legs 1)', /Before \(3 sets\)/.test(await q.locator('.mgkey').innerText()), await q.locator('.mgkey').innerText());
+      const where = await q.locator('.ov-where .tx').allInnerTexts();
+      check('screen: where now "Offshore and Home", before "Mostly Home"', where.join('|') === 'Offshore and Home|Mostly Home', where.join('|'));
+      const bars = await q.locator('.ov-where .bar').evaluateAll(bs => bs.map(b => [...b.querySelectorAll('i')].map(i => i.title).join(',')));
+      check('screen: location bars Home 2 · Gym 1 · Offshore 3 / Home 2 · Gym 1', bars.join(' | ') === 'Home 2,Gym 1,Offshore 3 | Home 2,Gym 1', bars.join(' | '));
+      await q.click('.chip[data-name=ovDays][data-val="90"]');
+      const lift3 = await kpis('.ov-lift');
+      check('3 months: sessions 6, working sets 14', lift3[0].startsWith('6|') && lift3[1].startsWith('14|'), lift3.join(' ; '));
+      await c.close();
+    }
     check('no console errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

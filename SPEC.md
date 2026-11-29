@@ -119,6 +119,13 @@ Two tabs so charts never mix: **Lifting | Running**.
 
 Chart axes always use whole numbers with round steps (13, 14 … 18 kg; 0, 10, 20 km; pace in round steps such as 7:00, 7:10, 7:20), so 17.5 kg sits between 17 and 18.
 
+- **Overview**: **1 month** (last 30 days, today included) or **3 months** (last 90 days), each compared with the same number of days just before ("30 Oct – 28 Nov vs 30 Sep – 29 Oct").
+  - *Where you trained*: one bar per period; every session and run with a location counts once (purple Home, orange Gym, red Offshore), with a short label ("Mostly Offshore" when one place has 60% or more, "Offshore and Home" otherwise, "All Gym" when only one).
+  - *Lifting*: done sessions (an active session does not count), working sets of lifts (same as "working sets" on Home), time from start to end (sessions without an end are skipped).
+  - *Running*: runs, km, easy pace = total easy time ÷ total easy km (other run types left out).
+  - *Muscle groups*: Legs, Back, Chest, Shoulders, Arms, Core — each set counts once, for the group of the exercise's main muscle, counted like the muscle map (core and mobility included; running drills and stretches not). Green bar = now, thin mark = before.
+  - Changes: up in green (blue for running), down in neutral grey, never red. No radar chart, no total kg.
+
 Body weight lives in **More → Body weight**: chart, quick add, and the list of entries.
 
 ## Navigation (Back button)

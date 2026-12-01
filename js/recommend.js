@@ -50,7 +50,13 @@ export function targetHits(entry, ex) {
   const t = entry.target;
   if (!t || t.kind !== 'rec') return null;
   const per = t.repsBySet || [];
-  const hit = workingSets(entry, ex).filter((x, i) => (x.w || 0) >= (t.weight || 0) && repsOf(x, ex) >= (per[Math.min(i, per.length - 1)] ?? t.reps)).length;
+  const tw = t.weight || 0;
+  // A set hits when it matches the target, or when it is heavier and at least as strong (est. 1RM):
+  // 80 × 10 beats a 70 × 11 target. Lighter with more reps still needs the target weight.
+  const hit = workingSets(entry, ex).filter((x, i) => {
+    const w = x.w || 0, r = repsOf(x, ex), tr = per[Math.min(i, per.length - 1)] ?? t.reps;
+    return (w >= tw && r >= tr) || (tw > 0 && w > tw && e1rm(w, r) >= e1rm(tw, tr));
+  }).length;
   return { hit, sets: t.sets };
 }
 

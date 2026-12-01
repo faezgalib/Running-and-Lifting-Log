@@ -8,7 +8,7 @@ import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { sampleHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
-import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict } from '../js/recommend.js';
+import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict, targetHits } from '../js/recommend.js';
 import { classify, STARTER, ADDED_V24, ADDED_V213 } from '../js/seed.js';
 import { searchExercises, typoDistance } from '../js/search.js';
 import { musclesOf, MUSCLE_NAMES } from '../js/muscles.js';
@@ -191,6 +191,19 @@ function unitTests() {
     check('3 months: 31 Aug–28 Nov, includes the older sessions', o3.windows.cur[0] === '2026-08-31' && o3.cur.sessions === 6 && o3.cur.liftSets === 14, `${o3.windows.cur} ${o3.cur.sessions} ${o3.cur.liftSets}`);
   }
 
+  section('Target hit: heavier and at least as strong counts');
+  {
+    const lp = { ...classify('Leg Press (Machine)'), id: 'lp' }, bss = { ...classify('Bulgarian Split Squat (Dumbbell)'), id: 'bss' };
+    const tg = (weight, repsBySet) => ({ kind: 'rec', weight, reps: Math.min(...repsBySet), repsBySet, sets: repsBySet.length });
+    check('Leg Press 80×10, 80×10 vs target 70 × 11, 12 → 2/2', targetHits({ sets: [{ w: 80, r: 10 }, { w: 80, r: 10 }], target: tg(70, [11, 12]) }, lp).hit === 2);
+    check('Bulgarian 30 kg × R10/L10 vs target 24 kg × 11/side → 2/2', targetHits({ sets: [{ w: 30, rR: 10, rL: 10 }, { w: 30, rR: 10, rL: 10 }], target: tg(24, [11, 11]) }, bss).hit === 2);
+    check('exactly the target → hit', targetHits({ sets: [{ w: 70, r: 11 }], target: tg(70, [11]) }, lp).hit === 1);
+    check('lighter with more reps (60×13 vs 70×11) → not hit', targetHits({ sets: [{ w: 60, r: 13 }], target: tg(70, [11]) }, lp).hit === 0);
+    check('heavier but much weaker (80×5 vs 70×11) → not hit', targetHits({ sets: [{ w: 80, r: 5 }], target: tg(70, [11]) }, lp).hit === 0);
+    const dayS = { id: 'd', start: '2026-12-01T09:00', status: 'done', entries: [{ exId: 'lp', sets: [{ w: 80, r: 10 }, { w: 80, r: 10 }], target: tg(70, [11, 12]) }] };
+    check('a heavier day like that → "You nailed it."', sessionVerdict(dayS, [{ id: 'old', start: '2026-11-01T09:00', status: 'done', entries: [{ exId: 'lp', sets: [{ w: 80, r: 12 }] }] }, dayS], id => ({ lp })[id]).title === 'You nailed it.');
+  }
+
   section('Duration typing');
   const cases = { '003000': '30:00', '3000': '30:00', '4530': '45:30', '13000': '1:30:00', '45': '45:00', '45:30': '45:30', '1:30:00': '1:30:00' };
   for (const [inp, want] of Object.entries(cases)) check(`"${inp}" → ${want}`, fmtDur(parseDur(inp)) === want, fmtDur(parseDur(inp)));
@@ -336,6 +349,9 @@ async function browserTests() {
     const restLines = await p.locator('.card.ex .restline').allInnerTexts();
     check('session shows rest per exercise (2:00 and 3:00)', restLines.join('|') === 'Rest 2:00|Rest 3:00', restLines.join('|'));
     check('summary keeps the drop set (R/L)', (await p.locator('main').innerText()).includes('8×R6/L5'));
+    const vcols = await p.locator('.verdict').evaluateAll(vs => vs.map(v => getComputedStyle(v).color));
+    const okCols = await p.evaluate(() => { const c = s => { const d = document.createElement('span'); d.style.color = s; document.body.appendChild(d); const v = getComputedStyle(d).color; d.remove(); return v; }; return [c('var(--accent)'), c('var(--muted)')]; });
+    check('target lines are green or grey only (no red/orange)', vcols.length > 0 && vcols.every(x => okCols.includes(x)), vcols.join(','));
     check('Back after Finish goes Home (not to the finished session)', await back() === '#/');
     // A day with missed targets gets "Done. Every session counts." — it must look right too.
     await p.click('button[data-act=newPlan]');

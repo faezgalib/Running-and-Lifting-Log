@@ -37,7 +37,7 @@ Each exercise has:
 2. **Plan**: pick 5–7 exercises and order them. The app shows a recommended weight × reps × sets for each, with the reasons.
 3. **Log**: enter actual weight and reps per set (Left/Right for unilateral). Optional "reps left in tank" (0/1/2/3+) on the last set. Drop sets are added to a set (with Left/Right reps for unilateral exercises) and count for volume, not for recommendations.
 4. **Rest**: chosen per exercise, not measured — **1:00 / 1:30 / 2:00 / 3:00 / Custom** on each exercise card (Custom: "230" or "2:30" = 2:30, "3" = 3 min, "90" = 90 s). Every exercise starts at **2:00**; not changing it means 2:00. A changed rest is remembered for that exercise ("Same as last time"). Shown per exercise in the session ("Rest 2:00") and in the CSV export (`rest_sec`). Rest is not measured from the ✓ taps any more (that included the set itself and late taps); old measured rests are not shown.
-5. **Finish**: summary of target vs actual.
+5. **Finish**: summary of target vs actual ("N/M sets hit"). A set hits when it matches the target weight and reps, **or** when it is heavier and at least as strong by estimated 1RM (80 × 10 hits a 70 × 11 target). Lighter with more reps still needs the target weight. All sets hit = green; otherwise neutral grey (never red or orange — those colours mean locations).
 
 The active session is saved continuously, so closing the app does not lose it.
 

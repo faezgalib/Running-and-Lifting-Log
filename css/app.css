@@ -155,8 +155,7 @@ button.done.on { background: var(--accent); border-color: var(--accent); color: 
 .rir { margin-top: 10px; }
 .verdict { font-size: 13px; margin: 6px 0; font-weight: 600; }
 .verdict.good { color: var(--accent); }
-.verdict.mid { color: var(--warn); }
-.verdict.bad { color: var(--danger); }
+.verdict.mid, .verdict.bad { color: var(--muted); } /* not all sets hit: neutral grey, never red/orange (those mean locations) */
 ol.sets { margin: 6px 0 0; padding-left: 20px; }
 ol.sets li { margin: 3px 0; }
 .note { font-size: 13px; color: #c5c9cf; background: var(--surface2); padding: 8px 10px; border-radius: 8px; margin: 8px 0 0; }

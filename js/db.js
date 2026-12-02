@@ -1,7 +1,7 @@
 // Minimal IndexedDB wrapper. All data stays on the device.
 const DB_NAME = 'lift-run-journey';
-const DB_VERSION = 1;
-export const STORES = ['exercises', 'sessions', 'runs', 'races', 'bodyweight', 'meta'];
+const DB_VERSION = 2; // v2: photos store (one optional photo per session or run)
+export const STORES = ['exercises', 'sessions', 'runs', 'races', 'bodyweight', 'photos', 'meta'];
 
 let dbPromise;
 

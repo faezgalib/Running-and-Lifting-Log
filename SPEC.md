@@ -81,6 +81,14 @@ A set is a personal best when it is heavier than any earlier main set of that ex
 ## Mobility and core
 Logged inside any session. Formats: reps / hold / distance, optional per side. No progression recommendation.
 
+## Photo (optional)
+One photo per session or run, as a small extra — the workout stays the main thing.
+- No photo: one small "Add photo" pill under the workout (camera or gallery). No empty space.
+- With a photo: a rounded square photo, centred, with no text next to it. Tap it for full screen with **Change photo** and **Remove photo** (Remove asks first). Back closes it.
+- Also on the run summary (above Done) and on a saved run's page. History shows a small grey camera icon on rows with a photo; no thumbnails.
+- Photos are shrunk on the phone (longest side 1080 px, JPEG, about 100–150 KB) and stored on the phone only.
+- Session and run pages: **Edit sets** as a wide button, **Delete session** / **Delete run** as small red text at the very bottom, apart from the photo.
+
 ## Body weight
 Optional log at any time.
 
@@ -150,6 +158,7 @@ Shown at the bottom of More. v2.0 = first full release after the initial build (
 Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps (no zoom, comma decimals), panels with Close, Log a run, Progress, Share backup, offline.
 
 ## Data
+- **Photos are inside the same backup** (no separate photo backup). More shows "Includes N photos · X MB" under Share backup when there are photos. Restoring replaces photos too.
 - **Share backup**: one tap opens the Android share sheet (Gmail, Drive, WhatsApp) so the file leaves the phone. The shared file ends in `.txt` (Android only shares certain file types; the content is the same JSON). Falls back to saving in Downloads where sharing is not available. Restore accepts `.json` and `.txt`. **Save to phone** keeps the plain download.
 - **Restore** first shows what is in the file (date, sessions, runs, body weight) next to what is on the phone, then asks before replacing everything.
 - Export for Excel: CSV (two files: sets, runs).
@@ -168,7 +177,7 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 One meaning per colour, taken from the logo:
 - **Green** (#5fd0a6, the barbell) = lifting, and the app's general accent.
 - **Blue** (#6ea8fe, the run line) = running: the Run button and "km run" on Home, the race countdown, Log a run, Races, and Progress → Running.
-- **Purple / orange / red** = locations only (Home / Gym / Offshore), as small dots and badges. They are never used for anything else.
+- **Purple / orange / red** = locations (Home / Gym / Offshore), as small dots and badges. Red is also used for delete actions (Delete session / run, Remove photo) — never to judge a workout.
 Keep it to these; no new colours for other features.
 
 ## Home screen

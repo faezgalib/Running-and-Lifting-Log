@@ -254,6 +254,8 @@ async function browserTests() {
   const where = async () => { await p.waitForTimeout(250); const u = p.url(); return u.startsWith(URL) ? '#' + (u.split('#')[1] || '/') : 'LEFT APP'; };
   const back = async () => { await p.goBack().catch(() => {}); return where(); };
   const tab = name => p.click(`.tabbar a:has-text("${name}")`);
+  // A big test photo (2400 × 1800 PNG), drawn in the page, to check that photos are shrunk before saving.
+  const testPhoto = async () => ({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from((await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 2400; c.height = 1800; const g = c.getContext('2d'); for (let i = 0; i < 60; i++) { g.fillStyle = `hsl(${i * 6},60%,${30 + (i % 5) * 8}%)`; g.fillRect((i * 97) % 2400, (i * 53) % 1800, 400, 300); } return c.toDataURL('image/png'); })).split(',')[1], 'base64') });
   // The line after Finish must have no box and must not be cut off, for every kind (best / nailed / done).
   const ackLooksRight = () => p.evaluate(() => { const a = document.querySelector('.ack'), b = a && a.querySelector('.big'); if (!a || !b) return 'missing'; const cs = getComputedStyle(a); return cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.borderTopWidth === '0px' && a.scrollHeight <= a.clientHeight + 1 && a.getBoundingClientRect().bottom >= b.getBoundingClientRect().bottom ? 'ok' : `bg ${cs.backgroundColor} h ${a.clientHeight}/${a.scrollHeight}`; });
 
@@ -352,6 +354,18 @@ async function browserTests() {
     const vcols = await p.locator('.verdict').evaluateAll(vs => vs.map(v => getComputedStyle(v).color));
     const okCols = await p.evaluate(() => { const c = s => { const d = document.createElement('span'); d.style.color = s; document.body.appendChild(d); const v = getComputedStyle(d).color; d.remove(); return v; }; return [c('var(--accent)'), c('var(--muted)')]; });
     check('target lines are green or grey only (no red/orange)', vcols.length > 0 && vcols.every(x => okCols.includes(x)), vcols.join(','));
+    section('Optional photo');
+    check('no photo: only a small "Add photo" button, no empty space', await p.locator('.momentbtn').count() === 1 && await p.locator('.moment').count() === 0);
+    check('Delete is labelled "Delete session", apart from Edit sets', (await p.locator('.sessactions .dellink').innerText()) === 'Delete session' && await p.locator('.sessactions .btn').innerText() === 'Edit sets');
+    const finishedId = (await where()).split('/')[2];
+    await p.setInputFiles('input[data-photo-for]', await testPhoto());
+    await p.waitForSelector('.moment img');
+    const shot = await p.evaluate(() => { const i = document.querySelector('.moment img'); return { src: i.src.slice(0, 23), bytes: Math.round((i.src.length - i.src.indexOf(',') - 1) * 3 / 4), w: i.naturalWidth, h: i.naturalHeight }; });
+    check('photo is shrunk on the phone (JPEG, ≤1080 px, small)', shot.src === 'data:image/jpeg;base64,' && Math.max(shot.w, shot.h) === 1080 && shot.bytes < 300000, JSON.stringify(shot));
+    check('with a photo: no "Add photo" button and no Change/Remove next to it', await p.locator('.momentbtn').count() === 0 && !/Change|Remove/.test(await p.locator('.moment').innerText()));
+    await p.click('.momentimg');
+    check('tap the photo → full screen with Change photo and Remove photo', await p.locator('.viewer img').count() === 1 && (await p.locator('.viewer .va').innerText()).replace(/\s+/g, ' ').trim() === 'Change photo Remove photo');
+    check('Back closes the photo first', (await back()).startsWith('#/session') && await p.locator('.viewer').count() === 0);
     check('Back after Finish goes Home (not to the finished session)', await back() === '#/');
     // A day with missed targets gets "Done. Every session counts." — it must look right too.
     await p.click('button[data-act=newPlan]');
@@ -366,7 +380,9 @@ async function browserTests() {
     await back();
 
     section('Exercise history and Progress');
-    await tab('History'); await p.locator('.list a.row[href^="#/session"]', { hasText: 'Concentration Curl' }).first().click();
+    await tab('History');
+    check('History marks the session with a photo by a small camera icon only', await p.locator(`.list a.row[href="#/session/${finishedId}"] .cammark`).count() === 1 && await p.locator('.list img').count() === 0);
+    await p.locator('.list a.row[href^="#/session"]', { hasText: 'Concentration Curl' }).first().click();
     check('old session from History has no "after Finish" line', await p.locator('.ack').count() === 0);
     await p.locator('.exname', { hasText: 'Bench Press' }).first().click();
     check('exercise panel opens on Records', (await p.locator('.seg button.on').innerText()) === 'Records' && await p.locator('table.rec').count() === 1);
@@ -485,6 +501,9 @@ async function browserTests() {
     check('saved run → summary with a positive line', (await where()).startsWith('#/rundone/') && ['Your longest run yet.', 'Your fastest pace yet.', 'Your longest run this month.', 'Every step matters.'].includes(runLine), runLine);
     check('run summary: distance as the big number, then time and pace, in blue', /^4\s*km$/.test((await p.locator('.runhero .km').innerText()).trim()) && /30:00[\s\S]*7:30/.test(await p.locator('.stats').innerText()) && await p.evaluate(() => getComputedStyle(document.querySelector('[data-act=runDone]')).backgroundColor) === 'rgb(110, 168, 254)', await p.locator('.runhero .km').innerText());
     check('run summary shows this week by day and the month', await p.locator('.daybars .db').count() === 7 && /this week/.test(await p.locator('.weekrun').innerText()) && /\d+(\.\d)? km/.test(await p.locator('.weekrun .mon').innerText()));
+    await p.setInputFiles('input[data-photo-for]', await testPhoto()); await p.waitForSelector('.moment img');
+    await p.click('.momentimg'); await p.click('.viewer [data-act=removePhoto]'); await p.waitForTimeout(200);
+    check('Remove photo (after confirm) brings back the small "Add photo"', await p.locator('.moment').count() === 0 && await p.locator('.momentbtn').count() === 1);
     check('Back from the run summary → Home (not the form)', await back() === '#/');
     await tab('More'); await p.click('a[href="#/races"]'); await p.waitForSelector('#rcName');
     await p.fill('#rcName', 'Test 10K'); await p.fill('#rcDate', '2027-06-12'); await p.fill('#rcDist', '10'); await p.click('button[data-act=saveRace]'); await p.waitForTimeout(200);
@@ -516,12 +535,14 @@ async function browserTests() {
     const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
     await p.waitForTimeout(400);
     check('Share backup (no share sheet in tests) saves a full backup', backup.app === 'lift-run-journey' && backup.data.sessions.length > 0);
+    check('the one backup includes the photo (no separate photo backup)', Array.isArray(backup.data.photos) && backup.data.photos.length === 1 && /^data:image\/jpeg;base64,/.test(backup.data.photos[0].data));
+    check('More shows "Includes 1 photo" under Share backup', /Includes 1 photo · \d+\.\d MB/.test(await p.locator('main').innerText()));
     check('last backup date recorded (no reminder dot)', await p.locator('.tabbar .dot').count() === 0);
     const p2 = await ctx.newPage();
     const dialogs2 = []; p2.on('dialog', d => { dialogs2.push(d.message()); d.accept(); });
     await p2.goto(URL + '#/more'); await p2.waitForSelector('#restoreFile');
     await p2.setInputFiles('#restoreFile', backupPath); await p2.waitForTimeout(1200);
-    check('restore shows what is in the file before replacing', /Backup from[\s\S]*sessions[\s\S]*On this phone now/.test(dialogs2[0] || ''), (dialogs2[0] || '').replace(/\n/g, ' '));
+    check('restore shows what is in the file before replacing', /Backup from[\s\S]*sessions[\s\S]*1 photos[\s\S]*On this phone now/.test(dialogs2[0] || ''), (dialogs2[0] || '').replace(/\n/g, ' '));
     // The share sheet sends the backup as .txt (Android allows plain text); Restore must accept it.
     const txtPath = path.join(tmp, 'backup.txt'); fs.copyFileSync(backupPath, txtPath);
     dialogs2.length = 0;
@@ -551,6 +572,22 @@ async function browserTests() {
     await p.click('button[data-act=checkUpdate]'); await p.waitForTimeout(300);
     check('Check for updates while offline says "No internet"', (await p.locator('.toast').allInnerTexts()).some(t => /No internet/.test(t)));
     await ctx.setOffline(false);
+    section('Update keeps existing data (database v1 → v2 adds photos)');
+    {
+      const c = await browser.newContext(); const q = await c.newPage();
+      await q.goto(URL + 'manifest.webmanifest');
+      // An old phone: database version 1 with one session, created before v2.18.
+      await q.evaluate(() => new Promise((res, rej) => {
+        const r = indexedDB.open('lift-run-journey', 1);
+        r.onupgradeneeded = () => { for (const st of ['exercises', 'sessions', 'runs', 'races', 'bodyweight', 'meta']) r.result.createObjectStore(st, { keyPath: 'id' }); };
+        r.onsuccess = () => { const t = r.result.transaction('sessions', 'readwrite'); t.objectStore('sessions').put({ id: 'old-s', start: '2026-11-01T07:00', end: '2026-11-01T08:00', location: 'Home', status: 'done', entries: [] }); t.oncomplete = () => { r.result.close(); res(); }; t.onerror = rej; };
+      }));
+      await q.goto(URL); await q.waitForSelector('.hero');
+      const after = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const d = r.result; d.transaction('sessions').objectStore('sessions').get('old-s').onsuccess = ev => res({ v: d.version, old: !!ev.target.result, photos: d.objectStoreNames.contains('photos') }); }; }));
+      check('old data survives the update and the photos store is added', after.v === 2 && after.old && after.photos, JSON.stringify(after));
+      await c.close();
+    }
+
     section('Overview on screen matches the data');
     {
       // A fresh phone with hand-made sessions and runs, dated relative to today; the screen must show the hand-counted numbers.

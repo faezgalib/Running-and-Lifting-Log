@@ -322,3 +322,21 @@ table.rec td.kg small { display: block; font-weight: 400; font-size: 11.5px; col
 .mgkey { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
 .mgkey .k1 { display: inline-block; width: 14px; height: 8px; border-radius: 999px; background: var(--accent); margin-right: 5px; }
 .mgkey .k2 { display: inline-block; width: 2px; height: 12px; background: var(--text); opacity: .55; margin-right: 6px; vertical-align: -2px; }
+/* Optional photo: a small extra under the workout, never the main thing */
+.momentadd { display: flex; justify-content: center; margin: 18px 0 6px; }
+.momentbtn { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13.5px; padding: 8px 14px; border-radius: 999px; background: var(--surface); cursor: pointer; }
+.momentbtn svg { width: 17px; height: 17px; }
+.moment { display: flex; justify-content: center; margin: 20px 0 6px; }
+.momentimg { padding: 0; border: 0; background: none; cursor: pointer; border-radius: 18px; }
+.momentimg img { width: 168px; height: 168px; object-fit: cover; border-radius: 18px; display: block; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.sessactions { margin: 22px 0 8px; display: grid; gap: 14px; justify-items: center; }
+.sessactions .btn { width: 100%; }
+.dellink { font: inherit; font-size: 13px; color: var(--danger); background: none; border: 0; padding: 6px 10px; cursor: pointer; }
+.cammark { display: inline-block; margin-left: 6px; color: var(--muted); vertical-align: -1px; }
+.cammark svg { width: 13px; height: 13px; display: block; }
+.viewer { position: fixed; inset: 0; background: rgba(5, 6, 10, .96); z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+.viewer img { max-width: 100%; max-height: 70vh; border-radius: 14px; }
+.viewer .x { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; font-size: 28px; line-height: 1; color: var(--text); background: none; border: 0; padding: 8px; cursor: pointer; }
+.viewer .va { display: flex; gap: 10px; margin-top: 22px; width: 100%; max-width: 480px; }
+.viewer .btn { flex: 1; text-align: center; }
+.viewer label.btn { margin: 0; }

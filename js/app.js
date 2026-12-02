@@ -16,7 +16,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v2.17';
+const APP_VERSION = 'v2.18';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -146,7 +146,7 @@ function route() {
   if (path !== 'run') ui.runEdit = null;
   if (path !== 'races') ui.raceEdit = null;
   if (path !== 'session' || args[0] !== ui.justFinished) ui.justFinished = null; // the "You nailed it" line shows once, right after Finish
-  ui.picker = null; ui.hist = null;
+  ui.picker = null; ui.hist = null; ui.photoView = null;
   render(fn, args);
   window.scrollTo(0, restoreY != null ? restoreY : 0);
   restoreY = null;
@@ -196,15 +196,15 @@ function openSheet() {
   history.pushState({ d: depth() + 1, sheet: 1 }, '', location.hash || '#/');
 }
 function closeSheet() {
-  ui.picker = null; ui.hist = null;
+  ui.picker = null; ui.hist = null; ui.photoView = null;
   if (sheetOpen) { sheetOpen = false; ignorePop++; history.back(); }
   rerender();
 }
 // Leaving the page while a sheet is open: forget the sheet; its history entry is replaced or skipped.
-function dropSheet() { if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; } }
+function dropSheet() { if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; } }
 window.addEventListener('popstate', () => {
   if (ignorePop) { ignorePop--; return; }
-  if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; rerender(); return; }
+  if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; rerender(); return; }
   if (pendingTab) { const h = pendingTab; pendingTab = null; history.pushState({ d: 1 }, '', h); }
   // Home always opens at the top. Pages reached by Back (e.g. the History list after a session) keep their position;
   // tabs opened from the menu are fresh entries without a saved position, so they open at the top too.
@@ -323,11 +323,11 @@ function activityList(limit, filter = 'all') {
   return `<div class="list">${items.map(i => {
     if (i.t === 'run') {
       const r = i.r;
-      return `<a class="row" href="#/run/${r.id}"><div><b>${r.type === 'Race' && r.raceName ? esc(r.raceName) : `${r.type} run`}</b><span class="muted">${fmtDate(r.date)}</span></div><div class="right"><b>${r.distKm} km</b><span class="muted">${fmtPace(r.durSec, r.distKm)}</span></div></a>`;
+      return `<a class="row" href="#/run/${r.id}"><div><b>${r.type === 'Race' && r.raceName ? esc(r.raceName) : `${r.type} run`}${camMark(r.id)}</b><span class="muted">${fmtDate(r.date)}</span></div><div class="right"><b>${r.distKm} km</b><span class="muted">${fmtPace(r.durSec, r.distKm)}</span></div></a>`;
     }
     const s = i.s;
     const names = s.entries.map(e => exById(e.exId)?.name || '?');
-    return `<a class="row" href="#/session/${s.id}"><div><b>${fmtDate(s.start)}</b><span class="muted clamp">${esc(names.join(', '))}</span></div><div class="right">${locBadge(s.location)}<span class="muted">${s.entries.length} ex</span></div></a>`;
+    return `<a class="row" href="#/session/${s.id}"><div><b>${fmtDate(s.start)}${camMark(s.id)}</b><span class="muted clamp">${esc(names.join(', '))}</span></div><div class="right">${locBadge(s.location)}<span class="muted">${s.entries.length} ex</span></div></a>`;
   }).join('')}</div>`;
 }
 
@@ -625,9 +625,48 @@ routes.session = function session(id) {
   ${ui.justFinished === s.id ? ackHtml(s, dur) : ''}
   ${musclesCard([s], 'Muscles worked', [1, 2, 3], 'sets this session')}
   ${body}
-  <div class="actions"><button class="btn" data-act="goto" data-h="#/workout/${s.id}">Edit sets</button><button class="btn danger" data-act="delSession" data-id="${s.id}">Delete</button></div>
-  ${histHtml()}`;
+  ${photoBlock(s.id)}
+  <div class="sessactions"><button class="btn wide" data-act="goto" data-h="#/workout/${s.id}">Edit sets</button><button class="dellink" data-act="delSession" data-id="${s.id}">Delete session</button></div>
+  ${histHtml()}${photoViewer()}`;
 };
+
+// ---------- optional photo (one per session or run; a small extra, never the main thing) ----------
+const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+const photoOf = id => S.photos.find(p => p.id === id);
+const camMark = id => (photoOf(id) ? `<span class="cammark" title="Photo">${CAM}</span>` : '');
+const photoInput = id => `<input type="file" accept="image/*" data-photo-for="${id}" hidden>`;
+function photoBlock(id) {
+  const p = photoOf(id);
+  return p ? `<div class="moment"><button class="momentimg" data-act="viewPhoto" data-id="${id}" aria-label="Open photo"><img src="${p.data}" alt=""></button></div>`
+    : `<div class="momentadd"><label class="momentbtn">${CAM}<span>Add photo</span>${photoInput(id)}</label></div>`;
+}
+function photoViewer() {
+  const id = ui.photoView, p = id && photoOf(id);
+  if (!p) return '';
+  return `<div class="viewer"><button class="x" data-act="closePhoto" aria-label="Close">×</button><img src="${p.data}" alt="">
+    <div class="va"><label class="btn wide">Change photo${photoInput(id)}</label><button class="btn danger wide" data-act="removePhoto" data-id="${id}">Remove photo</button></div></div>`;
+}
+// Shrink on the phone (longest side 1080 px, JPEG) so a photo is ~100–150 KB and the backup stays small.
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 1080 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.75);
+  } finally { URL.revokeObjectURL(url); }
+}
+document.addEventListener('change', async ev => {
+  const el = ev.target;
+  if (!el.dataset || !el.dataset.photoFor || !el.files || !el.files[0]) return;
+  try {
+    const data = await shrinkPhoto(el.files[0]);
+    await save('photos', { id: el.dataset.photoFor, data, at: nowIso() });
+    toast('Photo saved'); rerender();
+  } catch (e) { alert('Could not read this photo.'); }
+});
+const photosSize = () => S.photos.reduce((a, p) => a + Math.round((p.data.length - p.data.indexOf(',') - 1) * 3 / 4), 0);
 
 // Positive line above the muscle map, only right after Finish; personal bests get their own card.
 const setText = (st, ex) => setsLine({ sets: [st] }, ex);
@@ -705,10 +744,10 @@ routes.run = function run(id) {
     <label>Sleep last night (h)</label>${chips('rsleep', SLEEP, r.sleep)}
     <label>Notes</label><textarea data-run="notes" rows="2">${esc(r.notes || '')}</textarea>
   </section>
-  <div class="actions">
-    <button class="btn primary wide" data-act="saveRun">Save</button>
-    ${isNew ? '' : `<button class="btn danger" data-act="delRun" data-id="${r.id}">Delete</button>`}
-  </div></div>`;
+  ${isNew ? '' : photoBlock(r.id)}
+  <div class="actions"><button class="btn primary wide" data-act="saveRun">Save</button></div>
+  ${isNew ? '' : `<div class="sessactions"><button class="dellink" data-act="delRun" data-id="${r.id}">Delete run</button></div>`}
+  </div>${isNew ? '' : photoViewer()}`;
 };
 
 // ---------- RUN SAVED (summary right after logging a new run) ----------
@@ -744,7 +783,8 @@ routes.rundone = function rundone(id) {
   <section class="card weekrun"><div class="wkhead"><b>${+wkKm.toFixed(1)} km</b><span>this week</span><span class="mon">${monName} ${+monKm.toFixed(1)} km</span></div><div class="daybars">${bars}</div></section>
   ${race ? `<div class="card race"><div class="big">${daysBetween(today, race.date)}</div><div><b>days to ${esc(race.name)}</b><span class="muted">${fmtDate(race.date)} · ${race.distKm} km</span></div></div>` : ''}
   ${extra ? `<p class="muted small center" style="margin:4px 0 0">${extra}</p>` : ''}
-  <div class="actions"><button class="btn primary wide" data-act="runDone">Done</button></div></div>`;
+  ${photoBlock(r.id)}
+  <div class="actions"><button class="btn primary wide" data-act="runDone">Done</button></div></div>${photoViewer()}`;
 };
 
 // ---------- PROGRESS → OVERVIEW (this period vs the one before) ----------
@@ -916,6 +956,7 @@ routes.more = function more() {
     <p class="muted small">${lb ? `Last backup: ${fmtDate(lb)} ${fmtTime(lb)}` : 'Never backed up.'} Your data lives only on this phone. <b>Share backup</b> sends the file off the phone (Gmail, Drive, WhatsApp).</p>
     <p class="muted small">${counts}</p>
     <div class="actions"><button class="btn primary" data-act="shareBackup">Share backup</button><button class="btn" data-act="exportJson">Save to phone</button></div>
+    ${S.photos.length ? `<p class="muted small" style="margin:0">Includes ${S.photos.length} photo${S.photos.length === 1 ? '' : 's'} · ${(photosSize() / 1048576).toFixed(1)} MB</p>` : ''}
     <div class="actions"><button class="btn" data-act="exportCsv">Export for Excel (.csv)</button></div>
     <div class="actions"><label class="btn ghost file">Restore backup<input type="file" accept=".json,.txt,application/json,text/plain" id="restoreFile"></label></div>
   </section>
@@ -938,8 +979,8 @@ routes.more.after = () => {
       const n = (arr, f = () => true) => (arr || []).filter(f).length;
       const d = data.data, when = data.exportedAt ? new Date(data.exportedAt) : null;
       const msg = `Backup${when ? ` from ${fmtDate(isoDate(when))} ${isoDateTime(when).slice(11)}` : ''}:\n`
-        + `${n(d.sessions, x => x.status === 'done')} sessions · ${n(d.runs)} runs · ${n(d.bodyweight)} body weight entries\n\n`
-        + `On this phone now:\n${doneSessions().length} sessions · ${S.runs.length} runs · ${S.bodyweight.length} body weight entries\n\n`
+        + `${n(d.sessions, x => x.status === 'done')} sessions · ${n(d.runs)} runs · ${n(d.bodyweight)} body weight entries · ${n(d.photos)} photos\n\n`
+        + `On this phone now:\n${doneSessions().length} sessions · ${S.runs.length} runs · ${S.bodyweight.length} body weight entries · ${S.photos.length} photos\n\n`
         + 'Replace ALL data on this phone with the backup?';
       if (!confirm(msg)) { f.value = ''; return; }
       for (const s of STORES) {
@@ -1219,7 +1260,7 @@ const actions = {
     goBack(`#/session/${s.id}`);
   },
   discard: el => { if (confirm('Discard this session? Logged sets will be lost.')) { remove('sessions', el.dataset.id); goTab('#/'); } },
-  delSession: el => { if (confirm('Delete this session permanently?')) { remove('sessions', el.dataset.id); goBack('#/history'); } },
+  delSession: el => { if (confirm('Delete this session permanently?')) { remove('sessions', el.dataset.id); if (photoOf(el.dataset.id)) remove('photos', el.dataset.id); goBack('#/history'); } },
   saveRun: () => {
     const r = ui.runEdit;
     readRunInputs(r);
@@ -1232,7 +1273,10 @@ const actions = {
     if (isNew) goReplace(`#/rundone/${r.id}`); else goBack('#/history');
   },
   runDone: () => goTab('#/'),
-  delRun: el => { if (confirm('Delete this run?')) { remove('runs', el.dataset.id); goBack('#/history'); } },
+  delRun: el => { if (confirm('Delete this run?')) { remove('runs', el.dataset.id); if (photoOf(el.dataset.id)) remove('photos', el.dataset.id); goBack('#/history'); } },
+  viewPhoto: el => { ui.photoView = el.dataset.id; openSheet(); rerender(); },
+  closePhoto: () => closeSheet(),
+  removePhoto: el => { if (!confirm('Remove this photo?')) return; remove('photos', el.dataset.id); closeSheet(); toast('Photo removed'); },
   // Replaces pull-to-refresh: ask the browser to look for a new sw.js (~1 KB). A new version installs and the
   // existing 'controllerchange' listener reloads the app once (never while a session or run is being logged).
   checkUpdate: async () => {

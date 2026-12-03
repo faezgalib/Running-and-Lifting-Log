@@ -1,0 +1,256 @@
+// Training program: builds a weekly program from 7 answers and adapts it to how the user actually trains.
+// Pure functions (no DOM) so the release tests can check every rule. Ported from the prototype that was
+// checked against every combination of answers (see SPEC.md → Training program).
+import { MUSCLE_MAP } from './muscles.js';
+import { classify, equipmentOf } from './seed.js';
+
+// Exercises per session to start with, by sets per exercise (60 min = 7 exercises × 2 sets, or 6 × 3).
+export const SLOTS_BY_SETS = { 2: { 45: 5, 60: 7, 75: 8, 90: 10 }, 3: { 45: 4, 60: 6, 75: 7, 90: 8 } };
+
+// Muscles the program tracks and the exercises that train each one directly (first = default, next = variety).
+export const NEED = {
+  quads: ['Leg Press (Machine)', 'Leg Extension (Machine)', 'Squat (Smith Machine)', 'Goblet Squat', 'Bulgarian Split Squat (Dumbbell)', 'Squat (Machine)', 'Squat (Dumbbell)', 'Reverse Lunge (Dumbbell)', 'Squat (Barbell)', 'Bulgarian Split Squat', 'Squat (Bodyweight)'],
+  hams: ['Romanian Deadlift (Dumbbell)', 'Lying Leg Curl (Machine)', 'Romanian Deadlift (Smith Machine)', 'Seated Leg Curl (Machine)', 'Romanian Deadlift (Barbell)', 'Single Leg Romanian Deadlift (Dumbbell)'],
+  chest: ['Bench Press (Dumbbell)', 'Chest Press (Machine)', 'Incline Bench Press (Smith Machine)', 'Chest Fly (Cable)', 'Incline Bench Press (Dumbbell)', 'Chest Fly (Machine)', 'Bench Press (Smith Machine)', 'Chest Fly (Dumbbell)', 'Push Up'],
+  fdelt: ['Shoulder Press (Dumbbell)', 'Seated Shoulder Press (Machine)', 'Shoulder Press (Smith Machine)', 'Arnold Press (Dumbbell)'],
+  lats: ['Lat Pulldown (Cable)', 'Pull Up', 'Chin Up', 'Straight-Arm Pulldown (Cable)', 'Dumbbell Pullover'],
+  upperback: ['Seated Cable Row', 'Bent Over Row (Smith Machine)', 'Dumbbell Row', 'Single Arm Cable Row', 'Bent Over Row (Dumbbell)'],
+  sdelt: ['Lateral Raise (Cable)', 'Lateral Raise (Dumbbell)'],
+  rdelt: ['Face Pull (Cable)', 'Rear Delt Reverse Fly (Machine)', 'Rear Delt Reverse Fly (Dumbbell)'],
+  biceps: ['Cable Curl', 'Incline Curl (Dumbbell)', 'Bicep Curl (Dumbbell)', 'Hammer Curl (Dumbbell)'],
+  triceps: ['Overhead Triceps Extension (Cable)', 'Triceps Extension (Dumbbell)', 'Triceps Pushdown', 'Skull Crusher (Dumbbell)', 'Bench Dip'],
+  glutes: ['Hip Thrust (Smith Machine)', 'Hip Abduction (Machine)', 'Hip Thrust (Dumbbell)', 'Cable Glute Kickback'],
+  calves: ['Calf Raise (Smith Machine)', 'Seated Calf Raise (Machine)', 'Standing Calf Raise (Dumbbell)', 'Single Leg Standing Calf Raise'],
+  abs: ['Hanging Leg Raise', 'Crunch (Weighted)', 'Cable Woodchopper', 'Dead Bug', 'Lying Leg Raise'],
+};
+export const TRACKED = Object.keys(NEED);
+export const NAME = { chest: 'Chest', fdelt: 'Front delts', sdelt: 'Side delts', rdelt: 'Rear delts', biceps: 'Biceps', triceps: 'Triceps', lats: 'Lats', upperback: 'Upper back', quads: 'Quads', hams: 'Hamstrings', glutes: 'Glutes', calves: 'Calves', abs: 'Core' };
+export const PRIORITIES = ['Chest', 'Back', 'Shoulders', 'Arms', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core'];
+export const PRIORITY = { Chest: ['chest'], Back: ['lats', 'upperback'], Shoulders: ['sdelt', 'rdelt'], Arms: ['biceps', 'triceps'], Quads: ['quads'], Hamstrings: ['hams'], Glutes: ['glutes'], Calves: ['calves'], Core: ['abs'] };
+const SHOW = { quads: 'Quads', hams: 'Hamstrings', chest: 'Chest', fdelt: 'Shoulders', sdelt: 'Shoulders', rdelt: 'Shoulders', lats: 'Back', upperback: 'Back', biceps: 'Arms', triceps: 'Arms', glutes: 'Glutes', calves: 'Calves', abs: 'Core' };
+export const BIG = ['chest', 'quads', 'hams', 'glutes', 'lats', 'upperback'];
+const SMALL = ['sdelt', 'rdelt', 'biceps', 'triceps', 'calves', 'abs'];
+const LEGS = ['quads', 'hams', 'glutes', 'calves'];
+// Too few exercises in a week for one per muscle: these go first, in this order (biceps and triceps never).
+const DROP = ['calves', 'abs', 'rdelt', 'glutes', 'fdelt', 'sdelt'];
+const DROP_NOTE = {
+  calves: 'Calves: no calf exercise fits; running trains them.', abs: 'Core: no core exercise fits; squats, hinges and presses brace it.',
+  rdelt: 'Rear delts: trained by rows only.', glutes: 'Glutes: trained by squats and hinges only.',
+  fdelt: 'No overhead press: front delts work in chest presses.', sdelt: 'Side delts: only from presses.',
+};
+// Weekly sets per muscle by experience: priority lower–upper, other muscles lower–upper.
+export const TARGET = { 'Under 1 year': [10, 12, 6, 8], '1–3 years': [12, 16, 6, 10], 'Over 3 years': [14, 20, 6, 12] };
+export const MIN_FOR_PRIORITY = 16; // exercises a week before some muscles can be favoured
+export const MIN_WEEK = 8;           // fewest exercises a week (adaptation never goes below)
+const ISO = /leg extension|leg curl|fly|straight-arm|pullover|lateral raise|face pull|reverse fly|curl|triceps|pushdown|skull|dip|abduction|kickback|calf|crunch|leg raise|woodchopper|dead bug/i;
+export const isIsolation = n => ISO.test(n);
+
+// Splits: day types and which muscles each day type may hold.
+const UP = ['chest', 'fdelt', 'lats', 'upperback', 'sdelt', 'rdelt', 'biceps', 'triceps', 'abs'];
+const LO = ['quads', 'hams', 'glutes', 'calves', 'abs'];
+const DAYTYPE = { F: TRACKED, U: UP, L: LO, P: ['chest', 'fdelt', 'sdelt', 'triceps', 'abs'], Pu: ['lats', 'upperback', 'rdelt', 'biceps', 'abs'], Lg: LO };
+const SPLITS = {
+  'Full body': d => Array(d).fill('F'),
+  'Upper / Lower': d => Array.from({ length: d }, (_, i) => (i % 2 ? 'L' : 'U')),
+  'Push / Pull / Legs': d => Array.from({ length: d }, (_, i) => ['P', 'Pu', 'Lg'][i % 3]),
+  'Upper / Lower + PPL': () => ['U', 'L', 'P', 'Pu', 'Lg'],
+};
+export const SPLIT_OPTIONS = { 2: ['Full body'], 3: ['Full body', 'Push / Pull / Legs'], 4: ['Full body', 'Upper / Lower'], 5: ['Full body', 'Upper / Lower + PPL'], 6: ['Upper / Lower', 'Push / Pull / Legs'] };
+// The default split is the one that favoured priorities most often in the check of every combination.
+export const defaultSplit = days => SPLIT_OPTIONS[days][0];
+
+// Equipment answers → what an exercise needs. Pull-up bar exercises need the bar.
+export const EQUIPMENT = [['dumbbell', 'Dumbbells'], ['barbell', 'Barbell'], ['machine', 'Machines'], ['cable', 'Cables'], ['smith', 'Smith machine'], ['bar', 'Pull-up bar'], ['bodyweight', 'Bodyweight']];
+export const MACHINES = [['Chest press', ['Chest Press (Machine)']], ['Pec deck / fly', ['Chest Fly (Machine)']], ['Shoulder press', ['Seated Shoulder Press (Machine)']],
+  ['Leg press', ['Leg Press (Machine)']], ['Squat machine', ['Squat (Machine)']], ['Leg extension', ['Leg Extension (Machine)']],
+  ['Leg curl', ['Lying Leg Curl (Machine)', 'Seated Leg Curl (Machine)']], ['Calf raise', ['Seated Calf Raise (Machine)']],
+  ['Hip abduction', ['Hip Abduction (Machine)']], ['Rear delt fly', ['Rear Delt Reverse Fly (Machine)']]];
+export const equipOf = n => (/pull up|chin up|hanging leg raise/i.test(n) ? 'bar' : /pushdown/i.test(n) ? 'cable' : classify(n).kind === 'core' ? classify(n).equipment : equipmentOf(n));
+export const EASY = {
+  Knees: /lunge|split squat|step up|leg extension|sumo|squat \(bodyweight\)/i,
+  'Lower back': /romanian|bent over row|squat \(barbell\)|squat \(dumbbell\)|goblet/i,
+  Shoulders: /shoulder press|arnold|bench dip|overhead triceps|skull/i,
+  Wrists: /push up|bench dip|skull crusher|barbell/i,
+};
+
+const baseName = n => n.replace(/\s*\(.*\)$/, '');
+
+/**
+ * answers: { goal, exp, days, split, minutes, prio: [], equip: [], noMachines: [labels], cardio, easy: [], avoid: [names] }
+ * opts: { sets (2|3), perSession (learned exercises per session), week (program week, for the big-muscle rotation) }
+ * Returns { S, W, sets, sessions: [{ name, items: [{ m, n }] }], vol, notes, prioM }, or { fail }.
+ */
+export function generate(answers, opts = {}) {
+  const g = build(answers, opts);
+  if (!g.fail || (answers.split || 'Full body') === 'Full body') return g;
+  // A split whose days cannot hold every muscle (very short sessions) falls back to Full body and says why.
+  const f = build({ ...answers, split: 'Full body' }, opts);
+  if (!f.fail) f.notes.unshift(`Full body instead of ${answers.split}: ${f.S} exercises a session are too few for that split.`);
+  return f;
+}
+
+function build(a, { sets = 2, perSession, week = 0 }) {
+  const days = a.days, split = a.split || 'Full body', exp = a.exp || 'Over 3 years';
+  const S = perSession || SLOTS_BY_SETS[sets][a.minutes], W = days * S;
+  const have = new Set([...(a.equip || []), 'bodyweight']);
+  const noMach = new Set((a.noMachines || []).flatMap(l => (MACHINES.find(([k]) => k === l) || [, []])[1]));
+  const avoid = new Set(a.avoid || []);
+  const ok = n => have.has(equipOf(n)) && !noMach.has(n) && !avoid.has(n) && !(a.easy || []).some(k => EASY[k].test(n));
+  const cands = m => NEED[m].filter(ok);
+  const notes = [];
+  let prio = (a.prio || []).slice(0, 2);
+  if (prio.length && W < MIN_FOR_PRIORITY) {
+    notes.push(`Priorities off: ${days} sessions of ${S} exercises = ${W} a week, enough for every muscle but not to favour some. More time or another day adds them.`);
+    prio = [];
+  }
+  const prioM = prio.flatMap(p => PRIORITY[p]);
+  let base = TRACKED.filter(m => { if (cands(m).length) return true; notes.push(`${NAME[m]}: no exercise fits your equipment or go-easy choice.`); return false; });
+  for (const m of DROP) {
+    if (base.length <= W) break;
+    if (base.includes(m)) { base = base.filter(x => x !== m); notes.push(DROP_NOTE[m]); }
+  }
+  if (base.length > W) return { fail: `base ${base.length} > ${W}` };
+  const sessions = SPLITS[split](days).map(type => ({ type, items: [] }));
+  const vol = {}, used = {};
+  const pick = (m, si) => {
+    const list = cands(m), k = used[m] || 0, items = sessions[si].items;
+    const taken = new Set(items.map(x => baseName(x.n))), again = items.some(x => x.m === m);
+    const all = list.map((_, j) => list[(k + j) % list.length]).filter(n => !items.some(x => x.n === n));
+    let order = all.filter(n => !taken.has(baseName(n)));
+    // A priority muscle with only one movement (side delts: lateral raise) may do it twice with different equipment.
+    if (!order.length && prioM.includes(m) && new Set(list.map(baseName)).size === 1) order = all;
+    return (again ? order.find(isIsolation) : order.find(n => !isIsolation(n))) || order[0] || null;
+  };
+  const fits = n => Object.entries(MUSCLE_MAP[n] || {}).every(([mm, w]) => !TRACKED.includes(mm) || (vol[mm] || 0) + sets * w <= 20);
+  const add = (m, si) => {
+    const n = pick(m, si); if (!n) return false;
+    sessions[si].items.push({ m, n }); used[m] = (used[m] || 0) + 1;
+    for (const [mm, w] of Object.entries(MUSCLE_MAP[n] || {})) vol[mm] = (vol[mm] || 0) + sets * w;
+    return true;
+  };
+  // Per session: small muscles 1 exercise (2 when a priority, different movements); big muscles 2 on full body days, 3 on split days.
+  const capOf = (m, s) => (SMALL.includes(m) ? (prioM.includes(m) ? 2 : 1) : s.type === 'F' ? 2 : 3);
+  const dayFor = m => {
+    let best = null;
+    sessions.forEach((s, i) => {
+      if (!DAYTYPE[s.type].includes(m) || s.items.length >= S) return;
+      const same = s.items.filter(x => x.m === m).length;
+      if (same >= capOf(m, s) || !pick(m, i)) return;
+      const score = same * 100 + s.items.length;
+      if (!best || score < best.score) best = { i, score };
+    });
+    return best ? best.i : -1;
+  };
+  const allowed = m => sessions.filter(s => DAYTYPE[s.type].includes(m)).length;
+  for (const m of [...base].sort((x, y) => allowed(x) - allowed(y))) { const d = dayFor(m); if (d < 0 || !add(m, d)) return { fail: `no day for ${m}` }; }
+  const [pLo, pHi, oLo, oHi] = TARGET[exp];
+  const runsALot = a.cardio === '3–4' || a.cardio === '5+';
+  const others = TRACKED.filter(m => !prioM.includes(m) && base.includes(m) && m !== 'fdelt');
+  const can = (m, cap) => {
+    if (!base.includes(m)) return -1;
+    const d = dayFor(m); if (d < 0) return -1;
+    const n = pick(m, d);
+    return (vol[m] || 0) + sets * ((MUSCLE_MAP[n] || {})[m] || 0) <= cap + 1 && fits(n) ? d : -1;
+  };
+  const fill = (ms, cap) => {
+    for (let guard = 0; guard < 200; guard++) {
+      const open = ms.filter(m => can(m, cap) >= 0).sort((x, y) => (vol[x] || 0) - (vol[y] || 0));
+      if (!open.length) return;
+      add(open[0], can(open[0], cap));
+    }
+  };
+  const extra = {};
+  const fillPrio = cap => {
+    for (let guard = 0; guard < 100; guard++) {
+      let added = false;
+      for (const p of prio) {
+        for (const m of [...PRIORITY[p]].sort((x, y) => (extra[x] || 0) - (extra[y] || 0))) {
+          const d = can(m, cap);
+          if (d >= 0) { add(m, d); extra[m] = (extra[m] || 0) + 1; added = true; break; }
+        }
+      }
+      if (!added) return;
+    }
+  };
+  // Priorities first. Big muscles that are not a priority aim for 4 sets a week: when the week is tight they take
+  // turns (one gets its 2nd exercise this week, the next one next week); when there is room, all do.
+  const bigs = BIG.filter(m => !prioM.includes(m) && base.includes(m));
+  const short = bigs.filter(m => (vol[m] || 0) < 4);
+  if (short.length) { const m = short[week % short.length]; const d = can(m, 4 + sets); if (d >= 0) add(m, d); }
+  fillPrio(pLo); fill(bigs, 4 + sets - 1); fill(others, oLo); fillPrio(pHi);
+  fill(runsALot ? others.filter(m => !LEGS.includes(m)) : others, oHi); // running 3+ times a week: legs stay at the lower amount
+  // Priority muscles should get more than the same program without priorities; say so when there is no room.
+  if (prioM.length) {
+    const b = build({ ...a, prio: [] }, { sets, perSession, week });
+    for (const m of prioM) if ((vol[m] || 0) <= (b.vol?.[m] || 0)) notes.push(`${NAME[m]}: no room for extra sets${split === 'Full body' ? '' : ' in this split'}.`);
+  }
+  // Order: priority compounds → compounds → priority isolation → isolation → core and calves. Name each day.
+  const rank = x => (isIsolation(x.n) ? 2 : 0) - (prioM.includes(x.m) ? 1 : 0) + (x.m === 'abs' || x.m === 'calves' ? 3 : 0);
+  const usedNames = new Set();
+  for (const s of sessions) {
+    s.items.sort((x, y) => rank(x) - rank(y));
+    const main = [...new Set(s.items.filter(x => x.m !== 'abs' && x.m !== 'calves').map(x => SHOW[x.m]))];
+    const groups = main.length ? main : [...new Set(s.items.map(x => SHOW[x.m]))];
+    let pair = groups.slice(0, 2);
+    for (let j = 2; usedNames.has(pair.join(' & ')) && j < groups.length; j++) pair = [groups[0], groups[j]];
+    s.name = pair.join(' & '); usedNames.add(s.name);
+  }
+  return { S, W, sets, sessions, vol, notes, prioM, prio };
+}
+
+// Get stronger: the first two compound lifts of the program (heaviest movement patterns) use 3–6 reps.
+export function strengthLifts(g) {
+  const out = [];
+  for (const s of g.sessions) for (const x of s.items) if (!isIsolation(x.n) && !out.includes(x.n) && out.length < 2 && ['chest', 'quads', 'hams', 'lats', 'upperback'].includes(x.m)) out.push(x.n);
+  return out;
+}
+
+// ---------- weeks, today, deload ----------
+const dayMs = 864e5;
+const isoDay = d => d.slice(0, 10);
+export const programWeek = (created, today) => Math.max(0, Math.floor((Date.parse(isoDay(today)) - Date.parse(isoDay(created))) / (7 * dayMs)));
+export const isDeloadWeek = week => week % 6 === 5; // every 6th week
+export const deloadSets = n => Math.max(1, Math.ceil(n / 2));
+
+// Median working sets per exercise over the last 6 sessions (2 or 3); new users start at 2.
+export function setsHabit(sessions, workingSetsOf) {
+  const recent = sessions.slice(-6);
+  if (recent.length < 4) return 2;
+  const counts = recent.flatMap(s => s.entries.map(workingSetsOf).filter(n => n > 0)).sort((x, y) => x - y);
+  if (!counts.length) return 2;
+  const mid = counts.length / 2, med = counts.length % 2 ? counts[Math.floor(mid)] : (counts[mid - 1] + counts[mid]) / 2;
+  return med >= 2.5 ? 3 : 2;
+}
+
+/**
+ * Adapts exercises per session from the trend of the last 4 program sessions (planned vs done).
+ * Down by 1 when 3 of 4 were not completed; up by 1 when all 4 were completed within the chosen time.
+ * At most one change a week, and only judged on sessions done since the last change.
+ * sessions: done program sessions (not free, not deload), oldest first: { start, end, planned: n, done: n }.
+ * Returns { perSession, change } (change = null when nothing changes).
+ */
+export function adaptPace({ perSession, minutes, days, lastChange }, sessions, today) {
+  const since = lastChange ? (Date.parse(isoDay(today)) - Date.parse(isoDay(lastChange))) / dayMs : Infinity;
+  const fresh = sessions.filter(s => !lastChange || isoDay(s.start) >= isoDay(lastChange)).slice(-4);
+  if (since < 7 || fresh.length < 4) return { perSession, change: null };
+  const floor = Math.max(3, Math.ceil(MIN_WEEK / days));
+  const incomplete = fresh.filter(s => s.done < s.planned).length;
+  const onTime = fresh.every(s => s.end && (Date.parse(s.end) - Date.parse(s.start)) / 6e4 <= minutes);
+  if (incomplete >= 3 && perSession > floor) {
+    return { perSession: perSession - 1, change: { from: perSession, to: perSession - 1, text: `${perSession - 1} exercises a session from now: the last sessions often ended before the full list.` } };
+  }
+  if (incomplete === 0 && onTime && perSession < 10) {
+    return { perSession: perSession + 1, change: { from: perSession, to: perSession + 1, text: `${perSession + 1} exercises a session from now: you finished every session within ${minutes} min.` } };
+  }
+  return { perSession, change: null };
+}
+
+// Exercises planned but not done in the last 2 program sessions that planned them.
+export function skippedTwice(sessions) {
+  const seen = {};
+  for (const s of sessions) for (const n of s.plannedNames || []) (seen[n] ||= []).push((s.doneNames || []).includes(n));
+  return Object.entries(seen).filter(([, a]) => a.length >= 2 && !a.at(-1) && !a.at(-2)).map(([n]) => n);
+}
+
+// The program day to do next: the one after the last finished program day.
+export const nextDay = (program, count) => (program.next ?? 0) % count;

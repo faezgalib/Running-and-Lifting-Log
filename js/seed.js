@@ -85,6 +85,14 @@ export const ADDED_V213 = [
   'Calf Raise (Smith Machine)', 'Bent Over Row (Smith Machine)', 'Shrug (Smith Machine)',
 ];
 
+// Exercises the training program can choose (v3.0). Each has its own muscle map.
+export const ADDED_V30 = [
+  'Goblet Squat', 'Squat (Dumbbell)', 'Reverse Lunge (Dumbbell)', 'Squat (Barbell)', 'Bulgarian Split Squat', 'Squat (Bodyweight)',
+  'Romanian Deadlift (Barbell)', 'Incline Bench Press (Dumbbell)', 'Chest Fly (Dumbbell)', 'Push Up', 'Lat Pulldown (Cable)',
+  'Bent Over Row (Dumbbell)', 'Rear Delt Reverse Fly (Machine)', 'Rear Delt Reverse Fly (Dumbbell)', 'Hammer Curl (Dumbbell)',
+  'Triceps Extension (Dumbbell)', 'Triceps Pushdown', 'Standing Calf Raise (Dumbbell)', 'Single Leg Standing Calf Raise',
+];
+
 // Names the owner typed for an exercise that now exists under its standard name.
 export const ALIASES = { 'row cable': 'Seated Cable Row' };
 
@@ -146,7 +154,7 @@ export const STARTER = [...new Set([
   'Bench Press (Dumbbell)', 'Dumbbell Row', 'Romanian Deadlift (Dumbbell)', 'Bulgarian Split Squat (Dumbbell)',
   'Lying Leg Curl (Machine)', 'Squat (Machine)', 'Chest Fly (Machine)', 'Leg Press (Machine)',
   'Seated Shoulder Press (Machine)', 'Chest Press (Machine)', 'Lateral Raise (Cable)',
-  ...ADDED_V24, ...ADDED_V213,
+  ...ADDED_V24, ...ADDED_V213, ...ADDED_V30,
 ])];
 
 // Effective weight step for a recommendation (doubles when load is the total of 2 dumbbells).

@@ -101,7 +101,7 @@ Two tabs; **Records** opens first.
 When the app starts, Android shows its own splash: sometimes the Chrome logo first, then the app icon on the dark background, without text. For a web app on Android 12+ this screen can only hold the icon and background colour, so it cannot be changed from the app. A custom splash (logo + LIFT RUN JOURNEY, no Chrome logo) comes with the native app (ROADMAP phase 2). Home itself has no animation, so it appears instantly.
 
 ## Exercise library
-Starter list plus common cable, machine, dumbbell and bodyweight exercises, and 10 Smith machine exercises (v2.13: Bench Press, Incline Bench Press, Shoulder Press, Squat, Split Squat, Romanian Deadlift, Hip Thrust, Calf Raise, Bent Over Row, Shrug) (v2.4, e.g. Seated Cable Row, Face Pull, Leg Extension, Arnold Press, Hip Thrust, Chin Up, Tibialis Raise), each with a muscle-map entry. An exercise the owner typed under a known alias is renamed to the standard name on start, keeping its sets ("row cable" → Seated Cable Row).
+Starter list plus common cable, machine, dumbbell and bodyweight exercises, and 10 Smith machine exercises (v2.13: Bench Press, Incline Bench Press, Shoulder Press, Squat, Split Squat, Romanian Deadlift, Hip Thrust, Calf Raise, Bent Over Row, Shrug) (v2.4, e.g. Seated Cable Row, Face Pull, Leg Extension, Arnold Press, Hip Thrust, Chin Up, Tibialis Raise), and 19 exercises the training program can choose (v3.0, e.g. Lat Pulldown (Cable), Triceps Pushdown, Rear Delt Reverse Fly, Goblet Squat, Standing Calf Raise (Dumbbell)), each with a muscle-map entry. Missing ones are added on start; existing ones are never duplicated. An exercise the owner typed under a known alias is renamed to the standard name on start, keeping its sets ("row cable" → Seated Cable Row).
 
 ## Exercise picker
 **Recent** (5 most recently used) on top, clearly labelled. Everything else A–Z, grouped Lifts / Core / Mobility. Searching shows A–Z only.
@@ -117,6 +117,7 @@ Labelled body figure (front/back toggle), one green scale with clearly separated
 - Counted in **working sets**. Primary muscle = 1 set, major helper = ½, minor helper = ¼. Core/abs is counted.
 - Mobility moves that work a muscle count fully, like any set (high reps close to failure are a real stimulus): Glute Bridge / Single Leg Glute Bridge (glutes 1, hamstrings ½), Clamshell, Fire Hydrants, Lateral Band Walks (glutes 1), Wall Sit (quads 1, glutes ¼), Plank (abs 1, obliques ½), Side Plank (obliques 1, abs ½), Copenhagen Plank (adductors 1, obliques ½), Bird Dog (lower back ½, glutes ½), Knee Raise with Bend (abs ½). Holds count a set when seconds were logged. Running drills (High Knees, A/B Skip, Toe Tap) and stretches are not counted.
 - The exercise → muscle table lives in `js/muscles.js` (`MUSCLE_MAP`). Unknown exercises fall back to their muscle group.
+- **Rows train the upper back first** (v3.0): every row = upper back 1, lats ½ (biceps ½, rear delts ¼). Pulldowns and pull-ups stay lats 1. Overview groups do not change (rows are still Back).
 
 ## Progress tab
 Two tabs so charts never mix: **Lifting | Running**.
@@ -145,6 +146,25 @@ Behaves like a normal Android app:
 - After Finish or saving a new run, Back does not return to the finished screen.
 - There is no "Close app" button (not an Android convention).
 - Home and tabs opened from the bottom menu start at the top. A page reached with Back (e.g. the History list after opening a session) returns to where it was.
+
+## Training program (optional, v3.0)
+A suggestion, never an obligation: without a program everything works as before; with one, every session can still be changed.
+- **Start**: More → Training program, or the "Want a training program?" card on Plan (× hides it for good). 7 questions: goal (Build muscle / Get stronger / Lose fat), experience, days per week (2–6) and split, time per session (45/60/75/90), **up to 2 priority muscles**, equipment (+ "Which machines?"), cardio per week (filled from logged runs), and optional "go easy on" (knees, lower back, shoulders, wrists — not medical advice).
+- **Split**: chosen from a check of every combination of answers. Full body for 2–5 days, Upper / Lower for 6 (Push / Pull / Legs and others can be picked; they favour priorities less often).
+- **Size**: exercises per session start at 45/60/75/90 min = 5/7/8/10 with 2 sets (4/6/7/8 with 3). Sets per exercise follow the user's habit (median working sets in the last 6 sessions; new users 2).
+- **How it is built** (`js/program.js`, checked against every combination of answers; 0 rule violations):
+  1. One direct exercise for each of 13 muscles (quads, hamstrings, glutes, calves, chest, front/side/rear delts, lats, upper back, biceps, triceps, core). Too few exercises in a week: calves → core → rear delts → glutes → overhead press → lateral raise are left out, each with a plain note. **Biceps and triceps are never left out.**
+  2. Priorities first: extra exercises alternate between the 2 priorities and inside them (Back = lats ↔ upper back; Shoulders = side ↔ rear delts, never a front raise; Arms = biceps ↔ triceps, overhead extension first).
+  3. Big muscles that are not a priority (chest, quads, hamstrings, glutes, lats, upper back) aim for 4 sets a week: when the week is tight they **take turns** week by week; with room, all do. No note.
+  4. Then other muscles, then priorities to their upper amount. Max 20 sets per muscle a week. Running 3+ times a week: legs get no extra exercises.
+  5. Per session: small muscles 1 exercise (2 for a priority, different movements); never the same movement twice (except lateral raise cable + dumbbell for a Shoulders priority). Order: priority compounds → compounds → priority isolation → isolation → core/calves. Day name = groups of the first two main lifts ("Day 2 · Back & Hamstrings").
+  6. Priorities need at least 16 exercises a week; below that they are turned off with the reason.
+- **Reps** come from each exercise's own range (More → Exercises; default 8–12), the same numbers the weight recommendation uses. **Get stronger**: the 2 main lifts get 3–6 reps; their own ranges come back when the program stops or the goal changes.
+- **Program page**: priority chips (no set totals), "Updated this week" with Undo, Day 1/2/3 selector (Today's day has a dot), one row per exercise (muscle, Priority tag, sets, reps), Why this program, Change answers, red Stop program.
+- **Plan**: filled with today's day (next in order), still editable as before. One line "Day 2 · Back & Hamstrings ›" opens Change day (any day, or **Free session**, which does not move the program on). Home Lift subtitle: "Today: Day 2 · …". Finishing a program day moves to the next day.
+- **Adapts to the trend** (at most once a week, with Undo): the session stores what was planned. If 3 of the last 4 program sessions did not finish the list → one exercise fewer; if all 4 finished within the chosen time → one more (3–10, never under 8 a week). Sets habit is re-read at most every 2 weeks. An exercise skipped in the last 2 sessions that planned it → "Replace it?" (Replace / Keep).
+- **Deload**: every 6th week, same exercises with half the sets (rounded up). Deload sessions never feed targets, personal bests or verdicts; the line after Finish says "Deload done. Lighter on purpose."
+- **Data**: the program lives in `meta` (`program`), so it is part of every backup and restore. No network calls.
 
 ## Versions
 Shown at the bottom of More. v2.0 = first full release after the initial build (v1–v9). Small updates: v2.1, v2.2…; a big redesign: v3.0.

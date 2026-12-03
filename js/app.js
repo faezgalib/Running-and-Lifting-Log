@@ -3,20 +3,24 @@ import {
   uid, esc, isoDate, isoDateTime, parseLocal, fmtDate, fmtShort, fmtTime, fmtDur, parseDur, parseRest, fmtPace,
   num, fmtKg, e1rm, daysBetween, downloadFile, toCSV,
 } from './util.js';
-import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ALIASES } from './seed.js';
+import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ADDED_V30, ALIASES } from './seed.js';
 import { recommend, learnFactors, repsOf, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, bestBefore, pbSets, runVerdict, targetHits } from './recommend.js';
 import { convertHevy } from './hevy.js';
 import { lineChart, barChart, legend, LOC_COLORS, chartTap } from './charts.js';
 import { muscleVolume, muscleFigure, shadeLegend, musclesOf, MUSCLE_NAMES } from './muscles.js';
 import { searchExercises } from './search.js';
 import { overview, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
+import {
+  generate as genProgram, PRIORITIES, EQUIPMENT, MACHINES, SPLIT_OPTIONS, defaultSplit, SLOTS_BY_SETS, NAME as MUSCLE_LABEL,
+  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts,
+} from './program.js';
 
 // ---------- state ----------
 const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], meta: {} };
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v2.18';
+const APP_VERSION = 'v3.0';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -51,6 +55,7 @@ async function migrate() {
   });
   await db.setMeta('migrations', done); S.meta.migrations = done;
   await upkeepExercises();
+  await adaptProgram();
 }
 
 // Runs on every start and is safe to repeat: renames an exercise the owner typed under a known alias
@@ -65,7 +70,7 @@ async function upkeepExercises() {
     Object.assign(typed, { ...std, id: typed.id, archived: !!typed.archived, repMin: typed.repMin || std.repMin, repMax: typed.repMax || std.repMax });
     await db.put('exercises', typed);
   }
-  const missing = [...ADDED_V24, ...ADDED_V213].filter(n => !byName(n)).map(classify);
+  const missing = [...ADDED_V24, ...ADDED_V213, ...ADDED_V30].filter(n => !byName(n)).map(classify);
   if (missing.length) { S.exercises.push(...missing); await db.putMany('exercises', missing); }
   // v2.13: gym machines and cables go up 5 kg, Smith 10 kg. Fix the old 2.5 kg step and names the old rules misread
   // ("Machine" contains "chin" → back; "(Smith Machine)" → dumbbell). Id, sets and rep range stay.
@@ -101,6 +106,8 @@ function toast(msg) {
 // ---------- helpers ----------
 const doneSessions = () => S.sessions.filter(s => s.status === 'done');
 const activeSession = () => S.sessions.find(s => s.status === 'active');
+// Deload sessions are lighter on purpose: they never feed targets, personal bests or verdicts.
+const recSessions = () => S.sessions.filter(s => !s.program?.deload);
 const locBadge = l => (l ? `<span class="badge loc-${l.toLowerCase()}">${l}</span>` : '');
 const chips = (name, opts, val) => `<div class="chips">${opts.map(([v, label]) => `<button class="chip ${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${name}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
 const weekKey = iso => { const d = parseLocal(iso); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return isoDate(d); };
@@ -145,8 +152,9 @@ function route() {
   const fn = routes[path] || routes[''];
   if (path !== 'run') ui.runEdit = null;
   if (path !== 'races') ui.raceEdit = null;
+  if (path !== 'program') { ui.progForm = null; ui.progMachines = false; ui.progDay = null; }
   if (path !== 'session' || args[0] !== ui.justFinished) ui.justFinished = null; // the "You nailed it" line shows once, right after Finish
-  ui.picker = null; ui.hist = null; ui.photoView = null;
+  ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null;
   render(fn, args);
   window.scrollTo(0, restoreY != null ? restoreY : 0);
   restoreY = null;
@@ -196,15 +204,15 @@ function openSheet() {
   history.pushState({ d: depth() + 1, sheet: 1 }, '', location.hash || '#/');
 }
 function closeSheet() {
-  ui.picker = null; ui.hist = null; ui.photoView = null;
+  ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null;
   if (sheetOpen) { sheetOpen = false; ignorePop++; history.back(); }
   rerender();
 }
 // Leaving the page while a sheet is open: forget the sheet; its history entry is replaced or skipped.
-function dropSheet() { if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; } }
+function dropSheet() { if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; } }
 window.addEventListener('popstate', () => {
   if (ignorePop) { ignorePop--; return; }
-  if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; rerender(); return; }
+  if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; rerender(); return; }
   if (pendingTab) { const h = pendingTab; pendingTab = null; history.pushState({ d: 1 }, '', h); }
   // Home always opens at the top. Pages reached by Back (e.g. the History list after a session) keep their position;
   // tabs opened from the menu are fresh entries without a saved position, so they open at the top too.
@@ -242,7 +250,7 @@ routes[''] = function home() {
   </section>
   ${act ? `<a class="card resume" href="#/workout/${act.id}"><b>Session in progress</b><span>${locBadge(act.location)} started ${fmtTime(act.start)} · ${act.entries.length} exercises</span><span class="go">Resume →</span></a>` : ''}
   <div class="cta">
-    <button class="btn primary pill two" data-act="newPlan"><span class="t">Lift</span><span class="s">Start a session</span></button>
+    <button class="btn primary pill two" data-act="newPlan"><span class="t">Lift</span><span class="s">${esc(liftSubtitle())}</span></button>
     <button class="btn pill outline two run" data-act="goto" data-h="#/run/new"><span class="t">Run</span><span class="s">Log a finished run</span></button>
   </div>
   <div class="hh"><span>THIS WEEK</span></div>
@@ -340,12 +348,12 @@ const saveDraft = () => setMeta('draft', draft);
 routes.plan = function plan() {
   if (!draft) draft = newDraft();
   const ctx = planCtx();
-  const learned = learnFactors(S.sessions, S.exercises);
+  const learned = learnFactors(recSessions(), S.exercises);
   const lastSame = draft.location ? doneSessions().filter(s => s.location === draft.location).sort((a, b) => (a.start < b.start ? 1 : -1))[0] : null;
   const list = draft.exIds.map((id, i) => {
     const ex = exById(id);
     if (!ex) return '';
-    const rec = recommend(ex, { ...ctx, position: i }, { sessions: S.sessions, runs: S.runs, learned });
+    const rec = recommend(ex, { ...ctx, position: i }, { sessions: recSessions(), runs: S.runs, learned });
     const why = ui.openWhy['p' + id];
     return `<div class="card ex">
       <div class="exhead"><span class="num">${i + 1}</span>${exName(ex)}
@@ -359,6 +367,7 @@ routes.plan = function plan() {
   const ready = draft.location && draft.exIds.length;
   return `
   <header class="top"><button class="back" data-act="back" data-h="#/">‹</button><h1>Plan session</h1></header>
+  ${planProgramHtml()}
   <section class="card">
     <label>Location</label>${chips('location', LOCS.map(l => [l, l]), draft.location)}
     <label>Sleep last night (h)</label>${chips('sleep', SLEEP, draft.sleep)}
@@ -373,7 +382,7 @@ routes.plan = function plan() {
     </div>
   </section>
   <div class="sticky"><button class="btn primary wide" data-act="startSession" ${ready ? '' : 'disabled'}>${draft.location ? 'Start' : 'Pick a location to start'}</button></div>
-  ${pickerHtml()}${histHtml()}`;
+  ${pickerHtml()}${histHtml()}${daySheetHtml()}`;
 };
 
 function planCtx() {
@@ -671,7 +680,7 @@ const photosSize = () => S.photos.reduce((a, p) => a + Math.round((p.data.length
 // Positive line above the muscle map, only right after Finish; personal bests get their own card.
 const setText = (st, ex) => setsLine({ sets: [st] }, ex);
 function ackHtml(s, dur) {
-  const v = sessionVerdict(s, S.sessions, exById);
+  const v = s.program?.deload ? { kind: 'good', title: 'Deload done. Lighter on purpose.', bests: [] } : sessionVerdict(s, recSessions(), exById);
   const n = s.entries.length;
   const sets = s.entries.reduce((a, e) => { const ex = exById(e.exId); return a + (ex ? workingSets(e, ex).length : 0); }, 0);
   const mins = dur >= 60 ? ` · ${Math.round(dur / 60)} min` : '';
@@ -683,8 +692,8 @@ function ackHtml(s, dur) {
 
 // Personal bests among the sets marked done in a running session: { setIndex: note }.
 function livePbs(s, e, ex) {
-  if (!isLift(ex)) return {};
-  const prev = bestBefore(ex, S.sessions, s);
+  if (!isLift(ex) || s.program?.deload) return {};
+  const prev = bestBefore(ex, recSessions(), s);
   const done = e.sets.map((st, i) => [st, i]).filter(([st]) => st.doneAt);
   const out = {};
   let ref = prev;
@@ -960,6 +969,7 @@ routes.more = function more() {
     <div class="actions"><button class="btn" data-act="exportCsv">Export for Excel (.csv)</button></div>
     <div class="actions"><label class="btn ghost file">Restore backup<input type="file" accept=".json,.txt,application/json,text/plain" id="restoreFile"></label></div>
   </section>
+  <a class="card row" href="#/program"><b>Training program</b><span class="muted">${(() => { const g = programNow(); return g ? esc(`${g.p.answers.days} × ${g.p.answers.minutes} min`) + ' ›' : 'Optional ›'; })()}</span></a>
   <a class="card row" href="#/exercises"><b>Exercises</b><span class="muted">${S.exercises.filter(e => !e.archived).length} ›</span></a>
   <a class="card row" href="#/races"><b>Races</b><span class="muted">${S.races.length} ›</span></a>
   <a class="card row" href="#/body"><b>Body weight</b><span class="muted">${S.bodyweight.length} ›</span></a>
@@ -993,6 +1003,159 @@ routes.more.after = () => {
     } catch (e) { alert('Restore failed: ' + e.message); }
   };
 };
+
+// ---------- TRAINING PROGRAM ----------
+// Optional. Built from 7 answers by js/program.js; lives in meta (so it is in every backup). Adapts once a week at most.
+const byExName = n => S.exercises.find(e => e.name.toLowerCase() === n.toLowerCase());
+const progState = () => S.meta.program || null;
+const sortByStart = arr => [...arr].sort((a, b) => (a.start < b.start ? -1 : 1));
+const liftSets = e => { const ex = exById(e.exId); return ex && ex.kind === 'lift' ? workingSets(e, ex).length : 0; };
+function programNow(p = progState()) {
+  if (!p) return null;
+  const week = programWeek(p.created, nowIso());
+  const g = genProgram(p.answers, { sets: p.sets, perSession: p.perSession, week });
+  if (g.fail) return null;
+  return { ...g, p, week, deload: isDeloadWeek(week), today: (p.next || 0) % g.sessions.length };
+}
+const dayLabel = (g, i) => `Day ${i + 1} · ${g.sessions[i].name}`;
+function liftSubtitle() {
+  const g = !activeSession() && programNow();
+  return g ? `Today: ${dayLabel(g, g.today)}` : 'Start a session';
+}
+function fillDraftDay(g, i) {
+  draft.exIds = g.sessions[i].items.map(x => byExName(x.n)).filter(Boolean).map(e => e.id);
+  draft.program = { day: i, deload: g.deload };
+}
+
+function planProgramHtml() {
+  const g = programNow();
+  if (!g) {
+    if (S.meta.programOfferHidden) return '';
+    return `<div class="card offer"><a href="#/program"><b>Want a training program?</b><span>7 questions · about a minute · optional</span></a><button class="xx" data-act="hideOffer" aria-label="Not now">×</button></div>`;
+  }
+  const dp = draft.program;
+  const title = dp && !dp.free ? dayLabel(g, dp.day) : 'Free session';
+  const sub = dp && !dp.free ? `${g.p.answers.split || 'Full body'} · week ${g.week + 1}${g.deload ? ' · deload' : ''}` : 'The program waits for your next session';
+  return `<button class="card progline" data-act="openDaySheet"><div><b>${esc(title)}</b><span>${esc(sub)}</span></div><span class="go">›</span></button>
+    ${dp && !dp.free && g.deload ? '<p class="deloadnote"><b>Deload week.</b> Half the sets, same weights, stop 3–4 reps before failure. Lighter on purpose — it helps you come back stronger.</p>' : ''}`;
+}
+function daySheetHtml() {
+  if (!ui.daySheet) return '';
+  const g = programNow();
+  if (!g) return '';
+  const lastDone = i => sortByStart(doneSessions().filter(s => s.program && s.program.day === i && !s.program.free)).at(-1);
+  const rows = g.sessions.map((d, i) => {
+    const last = lastDone(i);
+    const on = draft.program && !draft.program.free && draft.program.day === i;
+    return `<button class="pick ${on ? 'on' : ''}" data-act="pickDay" data-i="${i}"><span>${esc(dayLabel(g, i))}</span><span class="muted small">${i === g.today ? 'Next in order' : last ? `Last done ${fmtShort(last.start)}` : ''}</span></button>`;
+  }).join('');
+  return `<div class="modal" data-act="closeDaySheet"><div class="sheet day" data-act="noop"><div class="sheethead"><b class="grow">Change day</b><button class="btn small" data-act="closeDaySheet">Cancel</button></div>
+    <div class="sheetbody">${rows}<button class="pick ${draft.program?.free ? 'on' : ''}" data-act="pickDay" data-i="free"><span>Free session</span><span class="muted small">Choose your own exercises · the program waits</span></button></div></div></div>`;
+}
+
+// Once a week at most: exercises per session from the trend of planned vs done, and the sets habit from the logs.
+async function adaptProgram() {
+  const p = progState();
+  if (!p) return;
+  const today = isoDate(new Date());
+  const done = sortByStart(doneSessions());
+  const prog = done.filter(s => s.program && !s.program.free && !s.program.deload);
+  const did = s => s.program.planned.filter(id => s.entries.some(e => e.exId === id && countedSets(e, exById(e.exId) || {}) > 0));
+  const trend = prog.map(s => ({ start: s.start, end: s.end, planned: s.program.planned.length, done: did(s).length }));
+  const np = { ...p, changes: [...(p.changes || [])] };
+  const r = adaptPace({ perSession: p.perSession, minutes: p.answers.minutes, days: p.answers.days, lastChange: p.lastChange }, trend, today);
+  if (r.change) { np.changes.push({ date: today, kind: 'pace', ...r.change }); np.perSession = r.perSession; np.lastChange = today; }
+  const lifts = done.filter(s => s.entries.some(e => liftSets(e) > 0));
+  const habit = setsHabit(lifts, liftSets);
+  if (lifts.length >= 4 && habit !== p.sets && (!p.lastSets || daysBetween(p.lastSets, today) >= 14)) {
+    np.changes.push({ date: today, kind: 'sets', from: p.sets, to: habit, text: `${habit} sets per exercise, like you usually do.` });
+    np.sets = habit; np.lastSets = today;
+  }
+  const nameOf = id => exById(id)?.name;
+  const skipped = skippedTwice(prog.map(s => ({ plannedNames: s.program.planned.map(nameOf), doneNames: did(s).map(nameOf) })))
+    .filter(n => !(p.answers.avoid || []).includes(n) && !(p.kept || []).includes(n));
+  np.suggest = skipped[0] || null;
+  if (JSON.stringify(np) !== JSON.stringify(p)) await setMeta('program', np);
+}
+
+const pfDefaults = () => {
+  const runs = S.runs.filter(r => daysBetween(r.date, isoDate(new Date())) <= 28).length / 4;
+  return { goal: 'Build muscle', exp: 'Over 3 years', days: 3, split: 'Full body', minutes: 60, prio: [], equip: ['dumbbell', 'bodyweight'], noMachines: [], cardio: runs >= 5 ? '5+' : runs >= 3 ? '3–4' : runs >= 1 ? '1–2' : 'None', easy: [], runsPerWeek: runs };
+};
+const pchips = (k, opts, on) => `<div class="chips">${opts.map(([v, l]) => `<button class="chip ${on(v) ? 'on' : ''}" data-act="pf" data-k="${k}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
+function programForm() {
+  const f = ui.progForm;
+  if (ui.progMachines) {
+    return `<header class="top"><button class="back" data-act="pfMachines">‹</button><h1>Which machines?</h1></header>
+    <p class="muted small">All are ticked when you choose Machines. Untick what your gym does not have.</p>
+    <div class="list mlist">${MACHINES.map(([l]) => `<button class="row" data-act="pf" data-k="noMachines" data-v="${esc(l)}"><span>${esc(l)}</span><span class="ck ${f.noMachines.includes(l) ? 'off' : ''}">✓</span></button>`).join('')}</div>
+    <div class="actions"><button class="btn primary wide" data-act="pfMachines">Done</button></div>`;
+  }
+  const one = k => v => String(f[k]) === String(v);
+  const many = k => v => f[k].includes(v);
+  const splits = SPLIT_OPTIONS[f.days];
+  const runs = Math.round(f.runsPerWeek || 0);
+  return `<header class="top"><button class="back" data-act="back" data-h="#/more">‹</button><h1>Training program</h1></header>
+  <p class="muted small">7 questions · about a minute. Change them any time. A program is a suggestion: you can still change every session.</p>
+  <section class="card pq">
+    <label>Main goal</label>${pchips('goal', ['Build muscle', 'Get stronger', 'Lose fat'].map(x => [x, x]), one('goal'))}
+    <label>How long have you been lifting?</label>${pchips('exp', ['Under 1 year', '1–3 years', 'Over 3 years'].map(x => [x, x]), one('exp'))}
+    <label>Days per week</label>${pchips('days', [2, 3, 4, 5, 6].map(x => [x, String(x)]), one('days'))}
+    ${splits.length > 1 ? `<label>Split</label>${pchips('split', splits.map(x => [x, x]), one('split'))}<p class="hint">${f.split === 'Full body' ? `Full body trains each muscle ${f.days} times a week — it favours your priorities most often.` : 'Each muscle gets fewer days a week; priorities get extra sets less often.'}</p>` : ''}
+    <label>Time per session</label>${pchips('minutes', [45, 60, 75, 90].map(x => [x, `${x} min`]), one('minutes'))}
+  </section>
+  <section class="card pq">
+    <label>Priority muscles</label><p class="hint">Up to 2. Every other muscle is still trained at least once a week.</p>${pchips('prio', PRIORITIES.map(x => [x, x]), many('prio'))}
+    <label>Equipment you have</label>${pchips('equip', EQUIPMENT.map(x => x), many('equip'))}${f.equip.includes('machine') ? '<button class="link" data-act="pfMachines">Which machines? ›</button>' : ''}
+    <label>Cardio per week</label>${pchips('cardio', ['None', '1–2', '3–4', '5+'].map(x => [x, x]), one('cardio'))}${runs ? `<p class="auto">From your logged runs: about ${runs} a week</p>` : ''}
+    <label>Anything to go easy on? <span class="opt">optional</span></label>${pchips('easy', ['Knees', 'Lower back', 'Shoulders', 'Wrists'].map(x => [x, x]), many('easy'))}<p class="hint">If something hurts, check with a professional.</p>
+  </section>
+  <div class="actions"><button class="btn primary wide" data-act="createProgram">${progState() ? 'Update program' : 'Create program'}</button></div>`;
+}
+
+routes.program = function program() {
+  if (ui.progForm) return programForm();
+  const g = programNow();
+  if (!g) { ui.progForm = pfDefaults(); return programForm(); }
+  const p = g.p, a = p.answers;
+  const show = ui.progDay != null && ui.progDay < g.sessions.length ? ui.progDay : g.today;
+  const day = g.sessions[show];
+  const recent = (p.changes || []).map((c, i) => ({ ...c, i })).filter(c => !c.undone && daysBetween(c.date, isoDate(new Date())) < 7);
+  const sug = p.suggest ? `<div class="ur"><span>${esc(p.suggest)} was skipped twice. Replace it?</span><span class="acts"><a data-act="progReplace">Replace</a><a data-act="progKeep">Keep</a></span></div>` : '';
+  const upd = recent.length || sug ? `<section class="card upd"><b>Updated this week</b>${recent.map(c => `<div class="ur"><span>${esc(c.text)}</span><a data-act="progUndo" data-i="${c.i}">Undo</a></div>`).join('')}${sug}</section>` : '';
+  const strong = a.goal === 'Get stronger' ? Object.keys(p.prevReps || {}).map(id => exById(id)?.name).filter(Boolean) : [];
+  let k = 0;
+  const row = x => {
+    const ex = byExName(x.n);
+    const reps = ex ? `${ex.repMin}–${ex.repMax} reps` : '';
+    return `<div class="row"><div class="l"><span class="num">${++k}</span><div><div class="nm">${esc(x.n)}</div><div class="mu">${MUSCLE_LABEL[x.m]}${g.prioM.includes(x.m) ? '<span class="pri">Priority</span>' : ''}</div></div></div><div class="right"><b>${g.deload ? deloadSets(g.sets) : g.sets} sets</b><span>${reps}</span></div></div>`;
+  };
+  const why = [
+    `${a.days} days × ${g.S} exercises, ${g.sets} sets each — fits ${a.minutes} min. The number of exercises follows how you actually train: it changes by one when your last sessions show a clear trend, at most once a week.`,
+    g.prio.length ? `${g.prio.join(' and ')} get the extra exercises. Big muscles that are not a priority take turns for a 2nd exercise when the week is tight.` : 'Every muscle gets at least one exercise a week.',
+    'Reps follow each exercise’s own range (More → Exercises). Weights come from your history, as in any session.',
+    strong.length ? `Get stronger: ${strong.join(' and ')} use 3–6 reps.` : '',
+    a.goal === 'Lose fat' ? 'Food and cardio move the scale; lifting keeps your muscle while you lose fat.' : '',
+    'Every 6th week is a deload week: same exercises, half the sets.',
+    ...g.notes,
+  ].filter(Boolean);
+  return `<header class="top"><button class="back" data-act="back" data-h="#/more">‹</button><h1>Training program</h1></header>
+  ${upd}
+  <section class="card"><h3 class="ph">${esc(a.split || 'Full body')} · ${a.days} × ${a.minutes} min</h3><p class="muted small" style="margin:0">${esc(a.goal)} · week ${g.week + 1}${g.deload ? ' · deload week' : ''}</p>
+    ${g.prio.length ? `<div class="prio"><span>Priority</span>${g.prio.map(x => `<b>${esc(x)}</b>`).join('')}</div>` : ''}</section>
+  <div class="seg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">Day ${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
+  <div class="dayhead"><h2>${esc(day.name)}</h2><p>${show === g.today ? 'Today · ' : ''}${day.items.length} exercises · ${g.deload ? deloadSets(g.sets) : g.sets} sets</p></div>
+  <div class="list exl">${day.items.map(row).join('')}</div>
+  <details class="card why"><summary>Why this program</summary><ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>
+  <div class="actions"><button class="btn wide" data-act="progEdit">Change answers</button></div>
+  <div class="center"><button class="dellink" data-act="progStop">Stop program</button></div>`;
+};
+routes.program.tab = 'more';
+
+// Get stronger: the two main lifts use 3–6 reps; their own ranges come back when the program stops or changes goal.
+function restoreReps(p) {
+  for (const [id, [lo, hi]] of Object.entries(p?.prevReps || {})) { const ex = exById(id); if (ex) { ex.repMin = lo; ex.repMax = hi; save('exercises', ex); } }
+}
 
 // Exercises list / edit
 routes.exercises = function exercises() {
@@ -1124,7 +1287,7 @@ const actions = {
   newPlan: () => {
     const act = activeSession();
     if (act) { go(`#/workout/${act.id}`); return; }
-    if (!draft) { draft = newDraft(); saveDraft(); }
+    if (!draft) { draft = newDraft(); const g = programNow(); if (g) fillDraftDay(g, g.today); saveDraft(); }
     go('#/plan');
   },
   chip: el => {
@@ -1181,6 +1344,61 @@ const actions = {
     [draft.exIds[i], draft.exIds[j]] = [draft.exIds[j], draft.exIds[i]];
     saveDraft(); rerender();
   },
+  hideOffer: () => { setMeta('programOfferHidden', true); rerender(); },
+  openDaySheet: () => { ui.daySheet = true; openSheet(); rerender(); },
+  closeDaySheet: () => closeSheet(),
+  pickDay: el => {
+    const g = programNow();
+    if (!g) return;
+    if (el.dataset.i === 'free') { draft.program = { free: true }; draft.exIds = []; }
+    else fillDraftDay(g, +el.dataset.i);
+    saveDraft(); closeSheet();
+  },
+  pf: el => {
+    const f = ui.progForm, k = el.dataset.k, v = el.dataset.v;
+    if (['prio', 'equip', 'easy', 'noMachines'].includes(k)) {
+      if (f[k].includes(v)) f[k] = f[k].filter(x => x !== v);
+      else if (k !== 'prio' || f.prio.length < 2) f[k] = [...f[k], v];
+      else toast('Up to 2 priority muscles');
+    } else f[k] = ['days', 'minutes'].includes(k) ? +v : v;
+    if (k === 'days' && !SPLIT_OPTIONS[f.days].includes(f.split)) f.split = defaultSplit(f.days);
+    rerender();
+  },
+  pfMachines: () => { ui.progMachines = !ui.progMachines; rerender(); window.scrollTo(0, 0); },
+  createProgram: () => {
+    const f = ui.progForm, old = progState();
+    if (!f.equip.length) { toast('Choose your equipment'); return; }
+    const { runsPerWeek, ...answers } = f;
+    const lifts = sortByStart(doneSessions().filter(s => s.entries.some(e => liftSets(e) > 0)));
+    const sets = setsHabit(lifts, liftSets);
+    const p = { answers: { ...answers, avoid: old?.answers.avoid || [] }, created: isoDate(new Date()), sets, perSession: SLOTS_BY_SETS[sets][answers.minutes], next: 0, changes: [], prevReps: {} };
+    restoreReps(old);
+    if (answers.goal === 'Get stronger') {
+      const g = genProgram(p.answers, { sets, perSession: p.perSession });
+      for (const n of g.fail ? [] : strengthLifts(g)) { const ex = byExName(n); if (ex) { p.prevReps[ex.id] = [ex.repMin, ex.repMax]; ex.repMin = 3; ex.repMax = 6; save('exercises', ex); } }
+    }
+    setMeta('program', p);
+    if (draft && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan starts from the new program
+    ui.progForm = null; ui.progMachines = false; ui.progDay = null;
+    toast(old ? 'Program updated' : 'Program created');
+    rerender(); window.scrollTo(0, 0);
+  },
+  progDay: el => { ui.progDay = +el.dataset.i; rerender(); },
+  progEdit: () => { ui.progForm = { ...pfDefaults(), ...progState().answers, runsPerWeek: pfDefaults().runsPerWeek }; rerender(); window.scrollTo(0, 0); },
+  progStop: () => {
+    if (!confirm('Stop the program? Your sessions and history stay. Lift goes back to a free plan.')) return;
+    restoreReps(progState()); setMeta('program', null);
+    if (draft?.program && !activeSession()) { draft = null; setMeta('draft', null); }
+    toast('Program stopped'); goBack('#/more');
+  },
+  progUndo: el => {
+    const p = progState(), c = p.changes[+el.dataset.i];
+    const np = { ...p, changes: p.changes.map((x, i) => (i === +el.dataset.i ? { ...x, undone: true } : x)) };
+    if (c.kind === 'pace') np.perSession = c.from; else np.sets = c.from;
+    setMeta('program', np); toast('Undone'); rerender();
+  },
+  progReplace: () => { const p = progState(); setMeta('program', { ...p, answers: { ...p.answers, avoid: [...(p.answers.avoid || []), p.suggest] }, suggest: null }); toast('Replaced from the next session'); rerender(); },
+  progKeep: () => { const p = progState(); setMeta('program', { ...p, kept: [...(p.kept || []), p.suggest], suggest: null }); rerender(); },
   rmPlan: el => { draft.exIds.splice(+el.dataset.i, 1); saveDraft(); rerender(); },
   copyLast: el => {
     const s = S.sessions.find(x => x.id === el.dataset.id);
@@ -1213,6 +1431,10 @@ const actions = {
     if (!draft.location || !draft.exIds.length) return;
     const s = { id: uid(), start: nowIso(), end: null, location: draft.location, sleep: draft.sleep, entries: [], status: 'active', source: 'app' };
     draft.exIds.forEach(id => addEntry(s, id));
+    if (draft.program) {
+      s.program = { ...draft.program, planned: [...draft.exIds] };
+      if (s.program.deload) s.entries.forEach(e => { e.sets = e.sets.slice(0, deloadSets(e.sets.length)); });
+    }
     save('sessions', s);
     draft = null; setMeta('draft', null);
     goReplace(`#/workout/${s.id}`);
@@ -1249,6 +1471,7 @@ const actions = {
     s.status = 'done'; s.end = nowIso();
     s.entries.forEach(e => { if (e.rest == null) e.rest = DEFAULT_REST; });
     save('sessions', s);
+    if (s.program && !s.program.free && progState()) { setMeta('program', { ...progState(), next: s.program.day + 1 }); adaptProgram(); }
     ui.justFinished = s.id;
     goReplace(`#/session/${s.id}`);
     toast('Session saved');
@@ -1372,8 +1595,8 @@ function backupFile() {
 function addEntry(s, exId) {
   const ex = exById(exId);
   const position = s.entries.length;
-  const learned = learnFactors(S.sessions, S.exercises);
-  const rec = recommend(ex, { location: s.location, sleep: s.sleep, start: s.start, position }, { sessions: S.sessions, runs: S.runs, learned });
+  const learned = learnFactors(recSessions(), S.exercises);
+  const rec = recommend(ex, { location: s.location, sleep: s.sleep, start: s.start, position }, { sessions: recSessions(), runs: S.runs, learned });
   const n = rec.kind === 'rec' ? rec.sets : rec.kind === 'last' && rec.last ? rec.last.sets.length : 2;
   s.entries.push({ exId, order: position, target: rec.kind === 'none' ? null : rec, sets: Array.from({ length: Math.max(1, n) }, () => ({ drop: [] })), note: '', rest: ex.rest ?? DEFAULT_REST, restFrom: ex.rest != null ? 'last' : 'default' });
 }

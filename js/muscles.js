@@ -12,7 +12,8 @@ export const MUSCLE_NAMES = {
 const PRESS = { chest: 1, triceps: 0.5, fdelt: 0.5 };
 const OHP = { fdelt: 1, sdelt: 0.5, triceps: 0.5, traps: 0.25 };
 const FLY = { chest: 1, fdelt: 0.25 };
-const ROW = { lats: 1, upperback: 0.5, biceps: 0.5, rdelt: 0.25, forearms: 0.25 };
+// Rows mainly train the upper back; pulldowns and pull-ups are the lats exercises (v3.0).
+const ROW = { upperback: 1, lats: 0.5, biceps: 0.5, rdelt: 0.25, forearms: 0.25 };
 const CURL = { biceps: 1, forearms: 0.25 };
 const SQUAT = { quads: 1, glutes: 0.5, adductors: 0.25, lowback: 0.25 };
 const LUNGE = { quads: 1, glutes: 0.5, hams: 0.25, adductors: 0.25 };
@@ -53,8 +54,8 @@ export const MUSCLE_MAP = {
   'Elbow to Knee': { abs: 1, obliques: 0.5 }, 'Bicycle Crunch': { abs: 1, obliques: 0.5 },
   'Russian Twist (Bodyweight)': { obliques: 1, abs: 0.5 }, 'Russian Twist (Weighted)': { obliques: 1, abs: 0.5 },
   // v2.4 additions
-  'Seated Cable Row': { lats: 1, upperback: 0.5, biceps: 0.5, rdelt: 0.25 },
-  'Single Arm Cable Row': { lats: 1, upperback: 0.5, biceps: 0.5, rdelt: 0.25 },
+  'Seated Cable Row': { upperback: 1, lats: 0.5, biceps: 0.5, rdelt: 0.25 },
+  'Single Arm Cable Row': { upperback: 1, lats: 0.5, biceps: 0.5, rdelt: 0.25 },
   'Face Pull (Cable)': { rdelt: 1, upperback: 0.5, traps: 0.25 },
   'Straight-Arm Pulldown (Cable)': { lats: 1 },
   'Cable Curl': CURL, 'Incline Curl (Dumbbell)': CURL,

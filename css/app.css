@@ -340,3 +340,51 @@ table.rec td.kg small { display: block; font-weight: 400; font-size: 11.5px; col
 .viewer .va { display: flex; gap: 10px; margin-top: 22px; width: 100%; max-width: 480px; }
 .viewer .btn { flex: 1; text-align: center; }
 .viewer label.btn { margin: 0; }
+
+/* Training program (v3.0) */
+.offer { position: relative; display: block; padding: 12px 40px 12px 14px; }
+.offer a { display: grid; gap: 2px; color: var(--text); }
+.offer a b { font-size: 14.5px; }
+.offer a span { font-size: 12.5px; color: var(--muted); }
+.offer .xx { position: absolute; top: 6px; right: 8px; background: none; border: 0; color: var(--muted); font-size: 20px; padding: 4px 8px; cursor: pointer; }
+.progline { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 10px; text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.progline div { display: grid; gap: 2px; min-width: 0; }
+.progline b { font-size: 15px; }
+.progline span { font-size: 12.5px; color: var(--muted); }
+.progline .go { font-size: 18px; }
+.deloadnote { font-size: 13px; color: var(--muted); border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; margin: -4px 0 12px; }
+.deloadnote b { color: var(--text); }
+.sheet.day { height: auto; max-height: 80vh; }
+.pq label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+.pq label:first-child { margin-top: 0; }
+.pq .hint { font-size: 12px; color: var(--muted); margin: 4px 0 6px; }
+.pq .auto { font-size: 12px; color: var(--accent); margin: 4px 0 0; }
+.pq .opt { font-size: 11px; color: var(--muted); margin-left: 4px; }
+.pq .link { margin-top: 4px; }
+.mlist .row { cursor: pointer; }
+.mlist .ck { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 14px; font-weight: 700; flex: none; }
+.mlist .ck.off { background: transparent; border: 1.5px solid var(--line); color: transparent; }
+.upd b { font-size: 14px; }
+.upd .ur { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 12.5px; color: var(--muted); padding: 7px 0; border-top: 1px solid var(--line); }
+.upd .ur:first-of-type { border-top: 0; }
+.upd .ur a { color: var(--accent); white-space: nowrap; cursor: pointer; }
+.upd .acts { display: flex; gap: 14px; }
+h3.ph { margin-bottom: 2px; }
+.prio { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.prio span { font-size: 12.5px; color: var(--muted); margin-right: 2px; }
+.prio b { font-size: 13px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 2px 10px; }
+.seg button .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: 2px; }
+.dayhead { margin: 14px 2px 10px; }
+.dayhead h2 { font-size: 22px; margin: 0; letter-spacing: -.01em; text-transform: none; color: var(--text); font-weight: 700; }
+.dayhead p { margin: 3px 0 0; color: var(--muted); font-size: 13.5px; }
+.exl .row { cursor: default; padding: 13px 14px; }
+.exl .row .l { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.exl .num { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--surface2); color: var(--muted); display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+.exl .nm { font-size: 15px; font-weight: 500; line-height: 1.3; }
+.exl .mu { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.exl .pri { display: inline-block; font-size: 11px; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 0 7px; margin-left: 6px; vertical-align: 1px; }
+.exl .right b { font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.exl .right span { font-size: 12px; color: var(--muted); }
+.why summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.why ul { margin: 10px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.center { text-align: center; margin: 14px 0; }

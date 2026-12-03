@@ -9,9 +9,10 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { sampleHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
 import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict, targetHits } from '../js/recommend.js';
-import { classify, STARTER, ADDED_V24, ADDED_V213 } from '../js/seed.js';
+import { classify, STARTER, ADDED_V24, ADDED_V213, ADDED_V30 } from '../js/seed.js';
 import { searchExercises, typoDistance } from '../js/search.js';
-import { musclesOf, MUSCLE_NAMES } from '../js/muscles.js';
+import { musclesOf, MUSCLE_NAMES, MUSCLE_MAP } from '../js/muscles.js';
+import * as PG from '../js/program.js';
 import { parseDur, fmtDur, parseRest } from '../js/util.js';
 import { muscleVolume } from '../js/muscles.js';
 import { niceAxis } from '../js/charts.js';
@@ -220,7 +221,95 @@ function unitTests() {
   check('running drills and stretches are not on the map', ['High Knees', 'A Skip', 'Toe Tap', 'Hip Flexor Stretch', 'Stretching'].every(n => musclesOf(mob(n)) === null));
   const gb = mob('Single Leg Glute Bridge'), mobVol = muscleVolume([{ entries: [{ exId: gb.id, sets: [{ rR: 30, rL: 30 }, { rR: 30, rL: 30 }] }] }], () => gb, (e, x) => workingSets(e, x).length);
   check('2 sets of 30 single leg glute bridges → glutes 2 sets, hamstrings 1', mobVol.glutes === 2 && mobVol.hams === 1, JSON.stringify(mobVol));
+
+  section('Training program: muscle map and library');
+  check('rows train the upper back first (upper back 1, lats ½)', ['Seated Cable Row', 'Single Arm Cable Row', 'Dumbbell Row', 'Bent Over Row (Smith Machine)', 'Bent Over Row (Dumbbell)'].every(n => MUSCLE_MAP[n].upperback === 1 && MUSCLE_MAP[n].lats === 0.5));
+  check('pulldowns and pull-ups stay lats 1', MUSCLE_MAP['Lat Pulldown (Cable)'].lats === 1 && MUSCLE_MAP['Pull Up'].lats === 1);
+  check('19 program exercises added to the library, once each, each with its own muscle map', ADDED_V30.length === 19 && ADDED_V30.every(n => STARTER.filter(x => x === n).length === 1 && MUSCLE_MAP[n] && classify(n).kind === 'lift'));
+  check('every exercise the program can choose is in the library with its own muscle map', Object.values(PG.NEED).flat().every(n => STARTER.includes(n) && MUSCLE_MAP[n]));
+
+  section('Training program: rules hold for every choice');
+  {
+    const P = PG.PRIORITIES, prios = [[], ...P.map(x => [x]), ...P.flatMap((a, i) => P.slice(i + 1).map(b => [a, b]))];
+    const GYM = ['dumbbell', 'barbell', 'machine', 'cable', 'smith', 'bodyweight', 'bar'], DB = ['dumbbell', 'bodyweight'];
+    const bad = {}; let runs = 0;
+    const flag = (k, ex) => { (bad[k] ||= ex); };
+    for (const equip of [GYM, DB]) for (const sets of [2, 3]) for (const d of [2, 3, 4, 5, 6]) for (const split of PG.SPLIT_OPTIONS[d]) for (const minutes of [45, 60, 90]) for (const prio of prios) {
+      const a = { days: d, split, minutes, prio, equip, exp: 'Over 3 years' }; runs++;
+      const g = PG.generate(a, { sets });
+      const tag = `${d}×${minutes} ${split} ${sets} sets ${prio.join('+') || '-'} ${equip === DB ? 'dumbbells' : 'gym'}`;
+      if (g.fail) { flag('generator gave up', tag); continue; }
+      const direct = {};
+      for (const s of g.sessions) {
+        if (s.items.length > g.S) flag('too many exercises in a session', tag);
+        const c = {}; for (const x of s.items) { c[x.m] = (c[x.m] || 0) + 1; direct[x.m] = (direct[x.m] || 0) + 1; }
+        for (const m of ['sdelt', 'rdelt', 'biceps', 'triceps', 'calves', 'abs']) if ((c[m] || 0) > (g.prioM.includes(m) ? 2 : 1)) flag('small muscle twice in a session', tag);
+        const mv = s.items.filter(x => !(x.m === 'sdelt' && g.prioM.includes('sdelt'))).map(x => x.n.replace(/\s*\(.*\)$/, ''));
+        if (new Set(mv).size < mv.length) flag('same movement twice in a session', tag);
+        for (const x of s.items) { if (!MUSCLE_MAP[x.n]) flag('exercise without muscle map', tag); if (!equip.includes(PG.equipOf(x.n))) flag('equipment not available', tag); }
+        if (!s.name) flag('day without a name', tag);
+      }
+      if (!direct.biceps || !direct.triceps) flag('biceps or triceps not trained directly', tag);
+      for (const m of PG.TRACKED) if (!direct[m] && !g.notes.some(n => n.startsWith(PG.NAME[m]) || (m === 'fdelt' && n.startsWith('No overhead')))) flag(`${m} not trained and not explained`, tag);
+      for (const m of PG.TRACKED) if ((g.vol[m] || 0) > 20) flag('a muscle over 20 sets a week', tag);
+      if (prio.length && !g.prio.length && !g.notes.some(n => n.startsWith('Priorities off'))) flag('priorities dropped without a note', tag);
+    }
+    check(`${runs} programs: no rule broken`, !Object.keys(bad).length, JSON.stringify(bad));
+    let rot = 0;
+    for (const prio of prios) {
+      const ws = [0, 1, 2, 3, 4, 5].map(week => PG.generate({ days: 3, minutes: 60, prio, equip: GYM }, { sets: 2, week }));
+      for (const m of PG.BIG) if (!ws[0].prioM.includes(m) && Math.max(...ws.map(g => g.vol[m] || 0)) < 4) rot++;
+    }
+    check('3 × 60: every big muscle that is not a priority gets 4 sets at least once in 6 weeks (rotation)', rot === 0, `${rot} missed`);
+  }
+
+  section('Training program: example (3 × 60, Back + Shoulders, full gym, 2 sets)');
+  {
+    const GYM = ['dumbbell', 'barbell', 'machine', 'cable', 'smith', 'bodyweight', 'bar'];
+    const g = PG.generate({ days: 3, minutes: 60, prio: ['Back', 'Shoulders'], equip: GYM }, { sets: 2 });
+    check('7 exercises a session, 2 sets', g.S === 7 && g.sets === 2 && g.sessions.every(s => s.items.length === 7));
+    check('days named from their first main lifts', g.sessions.map(s => s.name).join(' | ') === 'Back & Quads | Back & Hamstrings | Back & Chest', g.sessions.map(s => s.name).join(' | '));
+    check('Day 2 exercises in order', g.sessions[1].items.map(x => x.n).join(', ') === 'Lat Pulldown (Cable), Dumbbell Row, Romanian Deadlift (Dumbbell), Hip Thrust (Smith Machine), Chest Press (Machine), Face Pull (Cable), Lateral Raise (Dumbbell)', g.sessions[1].items.map(x => x.n).join(', '));
+    check('never a front raise', !g.sessions.some(s => s.items.some(x => /front raise/i.test(x.n))));
+    const off = PG.generate({ days: 2, minutes: 60, prio: ['Back'], equip: GYM }, { sets: 2 });
+    check('2 × 60 (14 exercises a week): priorities off, with the reason', !off.prio.length && /^Priorities off: 2 sessions of 7 exercises = 14 a week/.test(off.notes[0]), off.notes[0]);
+    const none = PG.generate({ days: 3, minutes: 60, prio: [], equip: GYM }, { sets: 2 });
+    const runner = PG.generate({ days: 3, minutes: 60, prio: [], equip: GYM, cardio: '3–4' }, { sets: 2 });
+    check('running 3+ times a week: legs get no extra sets', ['quads', 'hams', 'glutes', 'calves'].every(m => (runner.vol[m] || 0) <= (none.vol[m] || 0)));
+    check('Get stronger: the 2 main lifts are compound lifts', PG.strengthLifts(g).length === 2 && PG.strengthLifts(g).every(n => !PG.isIsolation(n)), PG.strengthLifts(g).join(', '));
+  }
+
+  section('Training program: adapts to the trend');
+  {
+    const S4 = (planned, done, mins = 55, from = '2026-11-02') => Array.from({ length: 4 }, (_, i) => { const d = new Date(Date.parse(from) + i * 2 * 864e5).toISOString().slice(0, 10); return { start: `${d}T07:00`, end: `${d}T07:${String(mins).padStart(2, '0')}`, planned, done }; });
+    const st = { perSession: 7, minutes: 60, days: 3, lastChange: null };
+    let r = PG.adaptPace(st, S4(7, 6), '2026-11-12');
+    check('3 of 4 sessions not finished → one exercise fewer', r.perSession === 6 && /6 exercises a session/.test(r.change.text));
+    r = PG.adaptPace(st, S4(7, 7), '2026-11-12');
+    check('all 4 finished within the time → one exercise more', r.perSession === 8 && /within 60 min/.test(r.change.text));
+    r = PG.adaptPace(st, [...S4(7, 7).slice(0, 3), { start: '2026-11-08T07:00', end: '2026-11-08T08:20', planned: 7, done: 7 }], '2026-11-12');
+    check('all finished but one over the time → no change', r.perSession === 7 && !r.change);
+    r = PG.adaptPace(st, [...S4(7, 7).slice(0, 2), ...S4(7, 6).slice(0, 2)], '2026-11-12');
+    check('2 of 4 not finished → no change', r.perSession === 7 && !r.change);
+    r = PG.adaptPace(st, S4(7, 7).slice(0, 3), '2026-11-12');
+    check('fewer than 4 sessions → no change', !r.change);
+    r = PG.adaptPace({ ...st, lastChange: '2026-11-09' }, S4(7, 7, 55, '2026-11-09'), '2026-11-14');
+    check('changed less than a week ago → wait', !r.change);
+    r = PG.adaptPace({ ...st, lastChange: '2026-11-01' }, [...S4(7, 6, 55, '2026-10-20'), ...S4(7, 7, 55, '2026-11-02')], '2026-11-12');
+    check('only sessions since the last change count', r.perSession === 8);
+    r = PG.adaptPace({ ...st, perSession: 4, days: 2 }, S4(4, 2), '2026-11-12');
+    check('never below 8 exercises a week (2 days → 4)', r.perSession === 4 && !r.change);
+    r = PG.adaptPace({ ...st, perSession: 10 }, S4(10, 10), '2026-11-12');
+    check('never above 10 a session', r.perSession === 10);
+    const sess = n => Array.from({ length: 6 }, () => ({ entries: Array.from({ length: 5 }, () => ({ n })) }));
+    check('sets habit: logs of 2 sets → 2, of 3 sets → 3, new user → 2', PG.setsHabit(sess(2), e => e.n) === 2 && PG.setsHabit(sess(3), e => e.n) === 3 && PG.setsHabit(sess(3).slice(0, 3), e => e.n) === 2);
+    check('skipped in the last 2 sessions that planned it → suggestion', JSON.stringify(PG.skippedTwice([{ plannedNames: ['A', 'B'], doneNames: ['B'] }, { plannedNames: ['A'], doneNames: [] }])) === '["A"]');
+    check('skipped once → nothing', PG.skippedTwice([{ plannedNames: ['A'], doneNames: [] }, { plannedNames: ['A'], doneNames: ['A'] }]).length === 0);
+    check('deload every 6th week, half the sets rounded up', PG.isDeloadWeek(5) && !PG.isDeloadWeek(4) && PG.isDeloadWeek(11) && PG.deloadSets(2) === 1 && PG.deloadSets(3) === 2);
+    check('program week from the start date', PG.programWeek('2026-11-01', '2026-11-07T10:00') === 0 && PG.programWeek('2026-11-01', '2026-11-08') === 1);
+  }
 }
+
 
 // ---------- 2. app in a real browser ----------
 function startServer() {
@@ -585,6 +674,71 @@ async function browserTests() {
       await q.goto(URL); await q.waitForSelector('.hero');
       const after = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const d = r.result; d.transaction('sessions').objectStore('sessions').get('old-s').onsuccess = ev => res({ v: d.version, old: !!ev.target.result, photos: d.objectStoreNames.contains('photos') }); }; }));
       check('old data survives the update and the photos store is added', after.v === 2 && after.old && after.photos, JSON.stringify(after));
+      await c.close();
+    }
+
+    section('Training program');
+    {
+      const c = await browser.newContext({ viewport: { width: 400, height: 860 } });
+      const q = await c.newPage();
+      q.on('pageerror', e => errors.push(e.message));
+      q.on('dialog', d => d.accept());
+      await q.goto(URL); await q.waitForSelector('.hero');
+      check('Home without a program: "Start a session"', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
+      await q.click('button[data-act=newPlan]');
+      check('Plan offers a program (optional)', await q.locator('.offer', { hasText: 'Want a training program?' }).count() === 1);
+      await q.goto(URL + '#/program'); await q.waitForSelector('.pq');
+      const pf = (k, v) => q.click(`button[data-act=pf][data-k="${k}"][data-v="${v}"]`);
+      await pf('prio', 'Back'); await pf('prio', 'Shoulders'); await pf('prio', 'Glutes');
+      check('at most 2 priority muscles', await q.locator('button[data-k=prio].on').count() === 2);
+      for (const e of ['machine', 'cable', 'smith', 'bar']) await pf('equip', e);
+      await q.click('button[data-act=pfMachines]');
+      check('"Which machines?" lists the machines, all ticked', await q.locator('.mlist .row').count() === 10 && await q.locator('.mlist .ck.off').count() === 0);
+      await q.click('button[data-act=pfMachines]:has-text("Done")');
+      await q.click('button[data-act=createProgram]'); await q.waitForSelector('.exl');
+      const names = await q.locator('.exl .nm').allInnerTexts();
+      check('program page: Day 1 with 7 exercises, 2 sets, reps from the exercise (8–12)', names.length === 7 && (await q.locator('.exl .right').first().innerText()).replace(/\s+/g, ' ') === '2 sets 8–12 reps', names.join(', '));
+      check('program page: priority chips, no set totals', (await q.locator('.prio b').allInnerTexts()).join() === 'Back,Shoulders' && await q.locator('.vol').count() === 0);
+      check('program page fits the phone width', await q.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await q.click('button[data-act=progDay][data-i="1"]');
+      check('Day 2 tab shows Day 2', (await q.locator('.dayhead h2').innerText()) === 'Back & Hamstrings', await q.locator('.dayhead h2').innerText());
+      const stored = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('meta').objectStore('meta').get('program').onsuccess = ev => res(ev.target.result?.value); }; }));
+      check('program saved in meta (part of every backup)', stored && stored.sets === 2 && stored.perSession === 7 && stored.answers.prio.join() === 'Back,Shoulders');
+      await q.goto(URL); await q.waitForSelector('.hero');
+      check('Home: "Today: Day 1 · Back & Quads"', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Today: Day 1 · Back & Quads');
+      await q.click('button[data-act=newPlan]');
+      check('Plan is filled with today\'s 7 exercises', (await q.locator('.progline b').innerText()) === 'Day 1 · Back & Quads' && await q.locator('.card.ex').count() === 7);
+      await q.click('[data-act=openDaySheet]');
+      await q.click('button[data-act=pickDay][data-i="free"]');
+      check('Free session: empty plan, the program waits', (await q.locator('.progline b').innerText()) === 'Free session' && await q.locator('.card.ex').count() === 0);
+      await q.click('[data-act=openDaySheet]'); await q.click('button[data-act=pickDay][data-i="0"]');
+      check('pick Day 1 again', await q.locator('.card.ex').count() === 7);
+      await q.click('button.chip:has-text("Gym")'); await q.click('button:has-text("Start")');
+      const first = q.locator('.ex').nth(0);
+      const ins = first.locator('.setrow').nth(0).locator('input');
+      await ins.nth(0).fill('40'); await ins.nth(1).fill('10'); await first.locator('button.done').nth(0).click();
+      await q.click('button:has-text("Finish")'); await q.waitForSelector('.ack');
+      const sp = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('sessions').objectStore('sessions').getAll().onsuccess = ev => res(ev.target.result.find(s => s.status === 'done')?.program); }; }));
+      check('session keeps the program day and what was planned', sp && sp.day === 0 && sp.planned.length === 7, JSON.stringify(sp));
+      await q.goto(URL); await q.waitForSelector('.hero');
+      check('after Finish: next day in order', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Today: Day 2 · Back & Hamstrings');
+      // Deload week: move the start date back 5 weeks.
+      await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const st = r.result.transaction('meta', 'readwrite').objectStore('meta'); st.get('program').onsuccess = ev => { const v = ev.target.result.value; const d = new Date(); d.setDate(d.getDate() - 36); v.created = d.toISOString().slice(0, 10); st.put({ id: 'program', value: v }).onsuccess = res; }; }; }));
+      await q.reload(); await q.waitForSelector('.hero');
+      await q.click('button[data-act=newPlan]');
+      check('deload week: Plan says so', await q.locator('.deloadnote', { hasText: 'Deload week' }).count() === 1);
+      await q.click('button.chip:has-text("Gym")'); await q.click('button:has-text("Start")');
+      const setCounts = await q.locator('.ex').evaluateAll(es => es.map(e => e.querySelectorAll('.setrow:not(.drop)').length));
+      check('deload: every exercise starts with half the sets (1)', setCounts.length === 7 && setCounts.every(n => n === 1), setCounts.join(','));
+      await q.click('button[data-act=discard]').catch(() => {});
+      await q.goto(URL + '#/program'); await q.waitForSelector('.exl');
+      await q.click('button[data-act=progStop]'); await q.waitForTimeout(300);
+      await q.goto(URL); await q.waitForSelector('.hero');
+      check('Stop program: Lift is a free plan again', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
+      await q.click('button[data-act=newPlan]');
+      await q.click('button[data-act=hideOffer]');
+      await q.goto(URL + '#/plan'); await q.waitForTimeout(200);
+      check('"Not now" hides the offer for good', await q.locator('.offer').count() === 0);
       await c.close();
     }
 

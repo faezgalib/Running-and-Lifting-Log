@@ -172,6 +172,9 @@ Shown at the bottom of More. v2.0 = first full release after the initial build (
 ## Tests
 `node tests/run.mjs` before every pull request (see `tests/README.md`). Fake data only.
 
+## Parked ideas
+- **Exercise demos** (animated how-to per exercise): prototype and decisions in `design/exercise-demos/` (not loaded by the app).
+
 ## Known issues (watching)
 - iPhone (iOS 26.5, home-screen app): once, the bottom menu moved down while scrolling and its labels were partly hidden. It could not be repeated (not after reopening, not after using the keyboard), so nothing was changed. If it comes back, note what was done just before.
 

@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v3.0';
+const APP_VERSION = 'v3.1';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -250,7 +250,7 @@ routes[''] = function home() {
   </section>
   ${act ? `<a class="card resume" href="#/workout/${act.id}"><b>Session in progress</b><span>${locBadge(act.location)} started ${fmtTime(act.start)} · ${act.entries.length} exercises</span><span class="go">Resume →</span></a>` : ''}
   <div class="cta">
-    <button class="btn primary pill two" data-act="newPlan"><span class="t">Lift</span><span class="s">${esc(liftSubtitle())}</span></button>
+    <button class="btn primary pill two" data-act="newPlan"><span class="t">Lift</span><span class="s">Start a session</span></button>
     <button class="btn pill outline two run" data-act="goto" data-h="#/run/new"><span class="t">Run</span><span class="s">Log a finished run</span></button>
   </div>
   <div class="hh"><span>THIS WEEK</span></div>
@@ -1017,11 +1017,8 @@ function programNow(p = progState()) {
   if (g.fail) return null;
   return { ...g, p, week, deload: isDeloadWeek(week), today: (p.next || 0) % g.sessions.length };
 }
-const dayLabel = (g, i) => `Day ${i + 1} · ${g.sessions[i].name}`;
-function liftSubtitle() {
-  const g = !activeSession() && programNow();
-  return g ? `Today: ${dayLabel(g, g.today)}` : 'Start a session';
-}
+// Program days are numbered "Program #1, #2…" (not "Day", which read like a calendar day). Home shows nothing of the program.
+const dayLabel = (g, i) => `Program #${i + 1} · ${g.sessions[i].name}`;
 function fillDraftDay(g, i) {
   draft.exIds = g.sessions[i].items.map(x => byExName(x.n)).filter(Boolean).map(e => e.id);
   draft.program = { day: i, deload: g.deload };
@@ -1049,7 +1046,7 @@ function daySheetHtml() {
     const on = draft.program && !draft.program.free && draft.program.day === i;
     return `<button class="pick ${on ? 'on' : ''}" data-act="pickDay" data-i="${i}"><span>${esc(dayLabel(g, i))}</span><span class="muted small">${i === g.today ? 'Next in order' : last ? `Last done ${fmtShort(last.start)}` : ''}</span></button>`;
   }).join('');
-  return `<div class="modal" data-act="closeDaySheet"><div class="sheet day" data-act="noop"><div class="sheethead"><b class="grow">Change day</b><button class="btn small" data-act="closeDaySheet">Cancel</button></div>
+  return `<div class="modal" data-act="closeDaySheet"><div class="sheet day" data-act="noop"><div class="sheethead"><b class="grow">Choose program</b><button class="btn small" data-act="closeDaySheet">Cancel</button></div>
     <div class="sheetbody">${rows}<button class="pick ${draft.program?.free ? 'on' : ''}" data-act="pickDay" data-i="free"><span>Free session</span><span class="muted small">Choose your own exercises · the program waits</span></button></div></div></div>`;
 }
 
@@ -1143,8 +1140,8 @@ routes.program = function program() {
   ${upd}
   <section class="card"><h3 class="ph">${esc(a.split || 'Full body')} · ${a.days} × ${a.minutes} min</h3><p class="muted small" style="margin:0">${esc(a.goal)} · week ${g.week + 1}${g.deload ? ' · deload week' : ''}</p>
     ${g.prio.length ? `<div class="prio"><span>Priority</span>${g.prio.map(x => `<b>${esc(x)}</b>`).join('')}</div>` : ''}</section>
-  <div class="seg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">Day ${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
-  <div class="dayhead"><h2>${esc(day.name)}</h2><p>${show === g.today ? 'Today · ' : ''}${day.items.length} exercises · ${g.deload ? deloadSets(g.sets) : g.sets} sets</p></div>
+  <div class="seg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">${g.sessions.length <= 3 ? 'Program ' : ''}#${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
+  <div class="dayhead"><h2>${esc(day.name)}</h2><p>Program #${show + 1}${show === g.today ? ' · next' : ''} · ${day.items.length} exercises · ${g.deload ? deloadSets(g.sets) : g.sets} sets</p></div>
   <div class="list exl">${day.items.map(row).join('')}</div>
   <details class="card why"><summary>Why this program</summary><ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>
   <div class="actions"><button class="btn wide" data-act="progEdit">Change answers</button></div>

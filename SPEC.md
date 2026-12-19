@@ -56,9 +56,10 @@ For unilateral exercises, the weaker side counts. Targets are **per set**: set 1
 7. If adjustments push reps more than 2 below the range → drop one weight step instead. Not for big steps (5 kg or more): there the weight stays and only the target reps go down; the weight drops only after failure (0 reps left) below the range or 3 sessions down in a row.
 
 ## Running
-Manual entry (~30 s): date, type (Easy, Tempo, Interval, Long, Race, Treadmill), distance, duration, avg HR (optional), RPE 1–10, location, sleep, notes. Pace is calculated.
+Manual entry (~30 s): type (Easy, Tempo, Interval, Long, Race, Treadmill), distance, duration, avg HR (optional), date, effort 1–10, location, sleep, notes. Pace is calculated.
+**Log run (v4.0)**: a live card at the top fills in while typing — distance as the big italic number, pace (blue) and time, a decorative run line, and "N s/km faster than your last N <type> runs" only when faster (same rule as the run summary). Empty, it says "Type distance and time. Your pace shows up here." Effort is a 10-step bar that fills up to the chosen number, with a word (1 Very easy, 2–3 Easy, 4–5 Moderate, 6 Somewhat hard, 7–8 Hard, 9 Very hard, 10 All out). **Save** stays off and reads "Add distance and time" until both are filled.
 Duration can be typed on the number pad without ":" — read like a stopwatch: `4530` = 45:30, `003000` = 0:30:00, `13000` = 1:30:00, `45` = 45 min. The field shows the parsed h:mm:ss after leaving it.
-After saving a **new** run, a blue summary shows the distance as the big number (with the logo's run line), one positive line, time and pace; "N s/km faster than your last N <type> runs" only when faster; this week's km by day (today highlighted) with the month's total; the next race countdown if any; HR/RPE/sleep small at the bottom (no old record shown). Done → Home; Back goes Home, not to the form:
+After saving a **new** run, a blue summary shows the distance as the big italic number (with the run line drawing in), one positive line, tiles for time, pace, avg HR and effort (when given); "N s/km faster than your last N <type> runs" only when faster; this week's km by day (bars grow in, today highlighted) with the month's total; the next race countdown if any; sleep small at the bottom (no old record shown). Done → Home; Back goes Home, not to the form:
 - **Your longest run yet.** — farther than every other run (treadmill and races count).
 - **Your fastest pace yet.** — fastest pace of all outdoor runs of 5 km or more (treadmill never counts for pace).
 - **Your longest run this month.** — farther than every other run this month (treadmill counts; the first run of a month does not count).
@@ -67,8 +68,8 @@ Editing an existing run returns to History as before.
 Races: name, date, distance, target time, linked result → countdown on the run summary (not on Home).
 
 ## After Finish
-Right after Finish, a short positive line sits above the muscle map, with "N exercises · N sets · N min" under it. It is chosen from the session, always positive:
-- **You beat it today.** — at least one lift set a personal best. A **Personal best** card (green border) follows, listing each one: the new set in large green ("55 kg × 8") and the old record under it ("was 52.5 kg × 10 · 14 Nov").
+Right after Finish, a short positive line sits at the top (above the location and the muscle map), with a ring icon (trophy or tick) and three numbers under it: exercises, sets, minutes. It is chosen from the session, always positive:
+- **You beat it today.** — at least one lift set a personal best. A **Personal best** card follows for each one: trophy and name, the gain as a small mint pill ("+2.5 kg" or "+1 rep"), the new set large ("55 kg × 8") and the old record under it ("was 52.5 kg × 10 · 14 Nov").
 - **You nailed it.** — every planned target was hit.
 - **Done. Every session counts.** — any other day (a miss is never mentioned).
 It shows only once; opening the session later from History does not show it. The muscle map itself is unchanged.
@@ -167,7 +168,7 @@ A suggestion, never an obligation: without a program everything works as before;
 - **Data**: the program lives in `meta` (`program`), so it is part of every backup and restore. No network calls.
 
 ## Versions
-Shown at the bottom of More. v2.0 = first full release after the initial build (v1–v9). Small updates: v2.1, v2.2…; a big redesign: v3.0.
+Shown at the bottom of More. v2.0 = first full release after the initial build (v1–v9). Small updates: v2.1, v2.2…; a big redesign bumps the major (v3.0 program, v4.0 design).
 
 ## Tests
 `node tests/run.mjs` before every pull request (see `tests/README.md`). Fake data only.
@@ -183,7 +184,7 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 ## Data
 - **Photos are inside the same backup** (no separate photo backup). More shows "Includes N photos · X MB" under Share backup when there are photos. Restoring replaces photos too.
 - **Share backup**: one tap opens the Android share sheet (Gmail, Drive, WhatsApp) so the file leaves the phone. The shared file ends in `.txt` (Android only shares certain file types; the content is the same JSON). Falls back to saving in Downloads where sharing is not available. Restore accepts `.json` and `.txt`. **Save to phone** keeps the plain download.
-- **Restore** first shows what is in the file (date, sessions, runs, body weight) next to what is on the phone, then asks before replacing everything.
+- **Restore** first shows what is in the file (date, sessions, runs, body weight, photos) next to what is on the phone, in a styled dialog, then asks before replacing everything ("Replace all data").
 - Export for Excel: CSV (two files: sets, runs).
 - Backup reminder: a small dot on the **More** tab after 7 days without a backup. No warning text on the home screen.
 - Import: JSON backup (restore), Hevy CSV.
@@ -200,21 +201,31 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 One meaning per colour, taken from the logo:
 - **Green** (#5fd0a6, the barbell) = lifting, and the app's general accent.
 - **Blue** (#6ea8fe, the run line) = running: the Run button and "km run" on Home, the race countdown, Log a run, Races, and Progress → Running.
-- **Purple / orange / red** = locations (Home / Gym / Offshore), as small dots and badges. Red is also used for delete actions (Delete session / run, Remove photo) — never to judge a workout.
+- **Muted purple / amber / terracotta** (#a48fd0 / #d4a35e / #d97c64) = locations (Home / Gym / Offshore), **in charts only** (dots, legends, Where you trained). Lists and headers show the location as plain grey text.
+- **Red** (#f07167) only for delete text (Delete session / run, Remove photo) — never to judge a workout. **Amber** for the backup-due state.
 Keep it to these; no new colours for other features.
 
 ## Home screen
-Design option A ("Poster"), Android system font, same colours as the rest of the app:
-- **Logo** (large, centred) with LIFT RUN JOURNEY underneath — the most prominent element.
-- **Daily line** second: thin type, centred, with the author in small green capitals. Sundays always show "No human is limited. — Eliud Kipchoge".
-- Greeting by time of day and a last-30-days line (sessions and km).
-- Resume card when a session is in progress. No race countdown on Home (kept clean); the countdown shows on the run summary and in More → Races.
-- **Lift** ("Start a session") / **Run** ("Log a finished run"), This week (sessions, working sets, km), and **Recent**: at most 5 rows, date on the left, one short line each ("6 exercises · 14 sets" / "4 km · 7:30/km"), location as a coloured dot, "See all" → History.
+- **Logo** (centred, about 116 px wide) with LIFT RUN JOURNEY underneath, a short rule, the **daily line** (author in small green capitals; Sundays always "No human is limited. — Eliud Kipchoge"), then greeting and date ("Good evening · Fri 18 Dec"). No last-30-days line (removed in v4.0 to keep the top calm).
+- **This week** card: working sets as the big number, a Mon–Sun strip (mint = lifted, blue = ran, half and half = both, grey = rest, today in bold), then "N sessions · X.X km run" with a lift/run key.
+- Resume card when a session is in progress. No race countdown on Home (kept clean); it shows on the run summary and in More → Races.
+- **Lift** ("Start a session", mint) and **Run** ("Log a run", dark with a blue arrow) side by side.
+- **Recent**: at most 5 rows — icon tile (mint lift, blue run), title, one short line, and on the right the day ("Today", "Wed", "Sun 13") with the location in grey. "See all" → History.
 - Tone: positive. No warnings or negative messages on the home screen.
+
+## Design v4.0
+- **Font**: Inter Tight, self-hosted in `fonts/` (upright and italic, SIL Open Font License in `fonts/OFL.txt`), so the CSP stays `default-src 'self'` and nothing loads from the internet.
+- **Surfaces**: background #0a0c0e, cards #121518 with a hairline border, radius 20 (hero cards 24). Text #f2f4f5, muted #9aa3ab, labels #8a939c (small capitals with letter spacing).
+- **Controls**: chips 36 px, selected = mint tint (blue on running screens); segmented controls for History (All / Sessions / Runs) and Progress tabs; inputs 48 px; main buttons 56 px; boxed back button; sheets with a grab handle.
+- **History**: grouped by month ("MARCH · 10 sessions · 30.0 km"), a thin stripe per row (mint session, blue run).
+- **More**: backup card (shield; "Backed up N days ago" or amber "Backup due"; sessions / runs / exercises; Share backup, Save to phone; "Your data lives only on this phone."), then **Your training** (program, exercises, next race with days left, latest body weight) and **Data** (Export for Excel, Import from Hevy, Restore backup) as lists with icon tiles.
+- **Dialogs**: every confirm/alert is a styled dialog (title, short text, Cancel + action; delete actions in red). Back, Escape or a tap outside cancels.
+- **Motion**: only on the running screens (number slides in, line draws, tiles and bars rise), about 1.5 s, CSS only. Off when the phone asks for reduced motion. Home has no animation.
+- Distances in summaries use one decimal ("9.0 km").
 
 ## Updates and data use
 - Service worker is cache-first: opening the app uses no data except the browser's ~1 KB check of `sw.js`.
-- The full app (~120 KB) downloads again only when `VERSION` in `sw.js` changes.
+- The full app (~220 KB with the two fonts) downloads again only when `VERSION` in `sw.js` changes.
 - A new version reloads the app automatically, except while a session or run is being logged.
 - The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet").
 - Pull-to-refresh is disabled, so pulling the screen down never reloads the app like a web page.

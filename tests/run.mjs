@@ -313,7 +313,7 @@ function unitTests() {
 
 // ---------- 2. app in a real browser ----------
 function startServer() {
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]);
     if (p.endsWith('/')) p += 'index.html';
@@ -333,6 +333,20 @@ async function browserTests() {
   const csvPath = path.join(tmp, 'hevy.csv');
   fs.writeFileSync(csvPath, sampleHevyCsv());
   const browser = await chromium.launch();
+  // The app uses its own styled dialogs (no browser confirm/alert). Record each one's text and press OK,
+  // like the old "accept" handler, unless a test sets window.__dlgManual to answer it itself. Every context gets this.
+  const AUTO_DIALOGS = () => {
+    window.__dialogs = [];
+    new MutationObserver(() => {
+      const d = document.querySelector('.dlg:not([data-seen])');
+      if (!d) return;
+      d.setAttribute('data-seen', '1');
+      window.__dialogs.push(d.innerText);
+      if (!window.__dlgManual) setTimeout(() => { const b = d.querySelector('[data-ok]'); if (b) b.click(); }, 30);
+    }).observe(document, { childList: true, subtree: true });
+  };
+  const plainContext = browser.newContext.bind(browser);
+  browser.newContext = async o => { const c = await plainContext(o); await c.addInitScript(AUTO_DIALOGS); return c; };
   const ctx = await browser.newContext({ viewport: { width: 400, height: 860 }, acceptDownloads: true });
   const p = await ctx.newPage();
   const errors = [];
@@ -340,6 +354,8 @@ async function browserTests() {
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   const dialogs = [];
   p.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
+  const offsite = [], fontsLoaded = new Set();
+  ctx.on('request', r => { const u = r.url(); if (!u.startsWith(URL) && !u.startsWith('data:') && !u.startsWith('blob:')) offsite.push(u); if (/\.woff2$/.test(u)) fontsLoaded.add(u.slice(URL.length)); });
   const where = async () => { await p.waitForTimeout(250); const u = p.url(); return u.startsWith(URL) ? '#' + (u.split('#')[1] || '/') : 'LEFT APP'; };
   const back = async () => { await p.goBack().catch(() => {}); return where(); };
   const tab = name => p.click(`.tabbar a:has-text("${name}")`);
@@ -357,12 +373,16 @@ async function browserTests() {
     check('daily line shown', (await p.locator('.poster .q').innerText()).length > 5);
     check('Home has no opening animation', await p.evaluate(() => document.getAnimations().length === 0 && !document.querySelector('.home.intro')));
     const btns = (await p.locator('.cta .btn').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
-    const colors = await p.evaluate(() => { const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim().toLowerCase(); return { run: v('--run'), home: v('--home'), gym: v('--gym'), off: v('--off'), accent: v('--accent'), btn: getComputedStyle(document.querySelector('.cta .btn.run')).borderTopColor }; });
+    const colors = await p.evaluate(() => { const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim().toLowerCase(); return { run: v('--run'), home: v('--home'), gym: v('--gym'), off: v('--off'), accent: v('--accent'), btn: getComputedStyle(document.querySelector('.cta .btn.run .go')).color }; });
     check('colour rule: green lift, blue run, Home/Gym/Offshore all different from both', colors.run === '#6ea8fe' && colors.accent === '#5fd0a6' && ![colors.run, colors.accent].some(c => [colors.home, colors.gym, colors.off].includes(c)), JSON.stringify(colors));
-    check('Run button is blue', colors.btn === 'rgb(110, 168, 254)', colors.btn);
+    check('Run button arrow is blue', colors.btn === 'rgb(110, 168, 254)', colors.btn);
     const sel = await p.evaluate(() => ({ text: getComputedStyle(document.querySelector('.wk b')).userSelect, body: getComputedStyle(document.body).userSelect }));
     check('tapping text does not select it (no Touch to Search pop-up)', sel.text === 'none' && sel.body === 'none', JSON.stringify(sel));
-    check('Home buttons: Lift / Run with descriptions', btns[0] === 'Lift Start a session' && btns[1] === 'Run Log a finished run', btns.join(' | '));
+    check('Home: no "last 30 days" line, so the top stays calm', !/last 30 days/.test(await p.locator('main').innerText()));
+    check('Home hero: working sets this week, with a Mon–Sun strip', /^working sets?$/.test(await p.locator('.wkhero span').innerText()) && /^\d+$/.test(await p.locator('.wkhero b').innerText()) && await p.locator('.wkdays > div').count() === 7);
+    const font = await p.evaluate(async () => { await document.fonts.ready; return { body: getComputedStyle(document.body).fontFamily, ok: document.fonts.check('16px "Inter Tight"') }; });
+    check('Inter Tight font is used (self-hosted)', /^"?Inter Tight/.test(font.body) && font.ok, JSON.stringify(font));
+    check('Home buttons: Lift / Run with descriptions', btns[0] === 'Lift Start a session' && btns[1] === 'Run Log a run', btns.join(' | '));
 
     section('Import from Hevy (fake data)');
     await tab('More'); await p.click('a[href="#/import"]');
@@ -579,21 +599,47 @@ async function browserTests() {
     check('its logged sets now count as lats in the muscle map', /Lats/.test(await p.locator('.musclemap').textContent()) && await p.evaluate(() => [...document.querySelectorAll('.musclemap path')].some(x => !['#262b33', '#1c2027'].includes(x.getAttribute('fill')))));
     await back();
 
+    section('Design v4.0: location colours only in charts');
+    await tab('History');
+    const colourInLists = await p.evaluate(() => [...document.querySelectorAll('.list *, .recent-home *')].filter(e => /--(home|gym|off)\b|#a48fd0|#d4a35e|#d97c64/i.test(e.getAttribute('style') || '')).length);
+    check('History rows: location is grey text, no coloured dots', colourInLists === 0 && await p.locator('.monthh').count() > 0 && await p.evaluate(() => { const b = document.querySelector('.list .badge'); return !b || getComputedStyle(b).color === getComputedStyle(document.documentElement).getPropertyValue('--muted').trim().replace(/^#9aa3ab$/i, 'rgb(154, 163, 171)'); }));
+    await tab('Home');
+    check('Home Recent: no coloured location dots', await p.evaluate(() => [...document.querySelectorAll('.recent-home *')].every(e => !/--(home|gym|off)\b/.test(e.getAttribute('style') || ''))));
+
     section('Run, body weight, navigation');
     await tab('Home'); await p.click('button[data-h="#/run/new"]');
-    await p.fill('[data-run=distKm]', '4'); await p.fill('[data-run=durSec]', '3000');
+    const saveOff = await p.evaluate(() => { const b = document.querySelector('[data-act=saveRun]'); return { dis: b.disabled, t: b.textContent.trim(), idle: document.querySelector('#rhero').classList.contains('idle') }; });
+    check('Log run: Save waits for distance and time ("Add distance and time")', saveOff.dis && saveOff.t === 'Add distance and time' && saveOff.idle, JSON.stringify(saveOff));
+    await p.fill('[data-run=distKm]', '4');
+    check('Log run: distance alone keeps Save off', await p.evaluate(() => document.querySelector('[data-act=saveRun]').disabled) && (await p.locator('#rdist').innerText()) === '4.00');
+    await p.fill('[data-run=durSec]', '3000');
+    check('Log run: the hero fills in live (no re-render: the field keeps focus)', (await p.locator('#rtime').innerText()) === '30:00' && await p.evaluate(() => document.activeElement && document.activeElement.dataset.run === 'durSec' && !document.querySelector('[data-act=saveRun]').disabled));
     check('fields you type in stay selectable', await p.evaluate(() => getComputedStyle(document.querySelector('[data-run=distKm]')).userSelect) === 'text');
-    check('"3000" on the number pad → pace 7:30/km', (await p.locator('#pace').innerText()) === '7:30/km');
+    check('"3000" on the number pad → pace 7:30 /km', (await p.locator('#pace').innerText()) === '7:30');
     check('Log a run uses running blue', await p.evaluate(() => getComputedStyle(document.querySelector('button[data-act=saveRun]')).backgroundColor) === 'rgb(110, 168, 254)');
     await p.click('button:has-text("Save")');
     const runLine = await p.locator('.ack .big').innerText().catch(() => '');
     check('saved run → summary with a positive line', (await where()).startsWith('#/rundone/') && ['Your longest run yet.', 'Your fastest pace yet.', 'Your longest run this month.', 'Every step matters.'].includes(runLine), runLine);
-    check('run summary: distance as the big number, then time and pace, in blue', /^4\s*km$/.test((await p.locator('.runhero .km').innerText()).trim()) && /30:00[\s\S]*7:30/.test(await p.locator('.stats').innerText()) && await p.evaluate(() => getComputedStyle(document.querySelector('[data-act=runDone]')).backgroundColor) === 'rgb(110, 168, 254)', await p.locator('.runhero .km').innerText());
+    check('run summary: distance as the big number, then time and pace, in blue', /^4\.00\s*km$/.test((await p.locator('.runhero .km').innerText()).trim()) && /30:00[\s\S]*7:30/.test(await p.locator('.stats').innerText()) && await p.evaluate(() => getComputedStyle(document.querySelector('[data-act=runDone]')).backgroundColor) === 'rgb(110, 168, 254)', await p.locator('.runhero .km').innerText());
     check('run summary shows this week by day and the month', await p.locator('.daybars .db').count() === 7 && /this week/.test(await p.locator('.weekrun').innerText()) && /\d+(\.\d)? km/.test(await p.locator('.weekrun .mon').innerText()));
     await p.setInputFiles('input[data-photo-for]', await testPhoto()); await p.waitForSelector('.moment img');
     await p.click('.momentimg'); await p.click('.viewer [data-act=removePhoto]'); await p.waitForTimeout(200);
     check('Remove photo (after confirm) brings back the small "Add photo"', await p.locator('.moment').count() === 0 && await p.locator('.momentbtn').count() === 1);
+    const doneUrl = p.url();
+    check('Run saved has motion (line, tiles, bars)', await p.evaluate(() => document.getAnimations().length > 0));
+    await p.emulateMedia({ reducedMotion: 'reduce' }); await p.reload(); await p.waitForSelector('.runhero');
+    check('"Reduce motion" on the phone turns the animations off', await p.evaluate(() => document.getAnimations().length === 0));
+    await p.emulateMedia({ reducedMotion: null });
     check('Back from the run summary → Home (not the form)', await back() === '#/');
+    await p.click('button[data-h="#/run/new"]');
+    await p.fill('[data-run=distKm]', '4'); await p.fill('[data-run=durSec]', '6000');
+    check('Log run: no "faster" line when the pace is slower (positive only)', await p.locator('.rhint b').count() === 0);
+    await p.fill('[data-run=durSec]', '900');
+    check('Log run: "N s/km faster" appears while typing a faster pace', /^\d+ s\/km faster$/.test(await p.locator('.rhint b').innerText().catch(() => '')) && /than your last \d+ easy run/.test(await p.locator('.rhint').innerText()));
+    await p.fill('[data-run=distKm]', ''); await p.fill('[data-run=durSec]', '');
+    check('Log run: clearing the fields switches Save off again', await p.evaluate(() => document.querySelector('[data-act=saveRun]').disabled));
+    await back();
+    void doneUrl;
     await tab('More'); await p.click('a[href="#/races"]'); await p.waitForSelector('#rcName');
     await p.fill('#rcName', 'Test 10K'); await p.fill('#rcDate', '2027-06-12'); await p.fill('#rcDist', '10'); await p.click('button[data-act=saveRace]'); await p.waitForTimeout(200);
     await tab('Home');
@@ -629,14 +675,16 @@ async function browserTests() {
     check('last backup date recorded (no reminder dot)', await p.locator('.tabbar .dot').count() === 0);
     const p2 = await ctx.newPage();
     const dialogs2 = []; p2.on('dialog', d => { dialogs2.push(d.message()); d.accept(); });
+    const styled2 = async () => (await p2.evaluate(() => window.__dialogs || []))[0] || '';
     await p2.goto(URL + '#/more'); await p2.waitForSelector('#restoreFile');
     await p2.setInputFiles('#restoreFile', backupPath); await p2.waitForTimeout(1200);
-    check('restore shows what is in the file before replacing', /Backup from[\s\S]*sessions[\s\S]*1 photos[\s\S]*On this phone now/.test(dialogs2[0] || ''), (dialogs2[0] || '').replace(/\n/g, ' '));
+    const rs = await styled2();
+    check('restore shows what is in the file before replacing', /Backup from[\s\S]*In the backup[\s\S]*sessions[\s\S]*1 photo\b[\s\S]*On this phone now/.test(rs) && dialogs2.length === 0, rs.replace(/\n/g, ' '));
     // The share sheet sends the backup as .txt (Android allows plain text); Restore must accept it.
     const txtPath = path.join(tmp, 'backup.txt'); fs.copyFileSync(backupPath, txtPath);
-    dialogs2.length = 0;
+    await p2.evaluate(() => { window.__dialogs.length = 0; });
     await p2.setInputFiles('#restoreFile', txtPath); await p2.waitForTimeout(1200);
-    check('restore accepts the shared .txt backup', /Backup from/.test(dialogs2[0] || '') && (await p2.locator('.toast').allInnerTexts()).some(x => /restored/i.test(x)));
+    check('restore accepts the shared .txt backup', /Backup from/.test(await styled2()) && (await p2.locator('.toast').allInnerTexts()).some(x => /restored/i.test(x)));
     check('share uses a plain-text file (allowed by Android)', /name\.replace\(\/\\\.json\$\/, '\.txt'\)/.test(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8')) && /type: 'text\/plain'/.test(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8')));
     await p2.close();
 
@@ -650,6 +698,12 @@ async function browserTests() {
     const ver = ((await p.locator('main').innerText()).match(/v\d+(?:\.\d+)+/) || [''])[0];
     const swv = /VERSION = 'lrj-([\d.]+)'/.exec(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'))?.[1];
     check(`version shown (${ver}) matches sw.js (${swv})`, ver === `v${swv}`);
+    const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const swFiles = [...swSrc.slice(swSrc.indexOf('const FILES'), swSrc.indexOf('];')).matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
+    check('offline cache lists the fonts and the logo, and every listed file exists', ['fonts/inter-tight.woff2', 'fonts/inter-tight-italic.woff2', 'icons/logo.png'].every(f => swFiles.includes(f)) && swFiles.every(f => fs.existsSync(path.join(ROOT, f))), swFiles.filter(f => !fs.existsSync(path.join(ROOT, f))).join(', '));
+    check('fonts are loaded from the app itself (fonts/)', [...fontsLoaded].length > 0 && [...fontsLoaded].every(f => f.startsWith('fonts/')), [...fontsLoaded].join(', '));
+    check('no request ever leaves the app (no external fonts, scripts or analytics)', offsite.length === 0, offsite.slice(0, 3).join(', '));
+    check('Content-Security-Policy is unchanged (strict)', fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').includes(`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'`));
 
     section('Updates without pull-to-refresh');
     check('pull-to-refresh is disabled', await p.evaluate(() => getComputedStyle(document.body).overscrollBehaviorY) === 'contain');
@@ -733,7 +787,19 @@ async function browserTests() {
       await q.click('button.chip:has-text("Gym")'); await q.click('button:has-text("Start")');
       const setCounts = await q.locator('.ex').evaluateAll(es => es.map(e => e.querySelectorAll('.setrow:not(.drop)').length));
       check('deload: every exercise starts with half the sets (1)', setCounts.length === 7 && setCounts.every(n => n === 1), setCounts.join(','));
+      await q.evaluate(() => { window.__dlgManual = true; });
+      await q.click('button[data-act=discard]'); await q.waitForSelector('.dlg');
+      check('Discard asks in a styled dialog (not the browser pop-up)', /Discard this session\?/.test(await q.locator('.dlg').innerText()) && await q.locator('.dlg [data-ok]').innerText() === 'Discard');
+      await q.click('.dlg [data-cancel]'); await q.waitForTimeout(300);
+      check('Cancel keeps the session', await q.locator('.dlg').count() === 0 && q.url().includes('#/workout/') && await q.locator('.ex').count() === 7);
+      await q.click('button[data-act=discard]'); await q.waitForSelector('.dlg');
+      await q.goBack(); await q.waitForTimeout(300);
+      check('Back closes the dialog and stays on the session', await q.locator('.dlg').count() === 0 && q.url().includes('#/workout/') && await q.locator('.ex').count() === 7);
+      await q.click('button[data-act=discard]'); await q.waitForSelector('.dlg'); await q.keyboard.press('Escape'); await q.waitForTimeout(300);
+      check('Escape cancels the dialog too', await q.locator('.dlg').count() === 0 && q.url().includes('#/workout/'));
+      await q.evaluate(() => { window.__dlgManual = false; });
       await q.click('button[data-act=discard]').catch(() => {});
+      await q.waitForFunction(() => !document.querySelector('.dlg') && !location.hash.startsWith('#/workout')).catch(() => {});
       await q.goto(URL + '#/program'); await q.waitForSelector('.exl');
       await q.click('button[data-act=progStop]'); await q.waitForTimeout(300);
       await q.goto(URL); await q.waitForSelector('.hero');
@@ -796,6 +862,7 @@ async function browserTests() {
       await c.close();
     }
     check('no console errors', errors.length === 0, errors.join(' | '));
+    check('no browser confirm/alert pop-ups anywhere (styled dialogs only)', dialogs.length === 0, dialogs.join(' | '));
   } finally {
     await browser.close();
     srv.close();

@@ -614,6 +614,8 @@ async function browserTests() {
     check('Log run: distance alone keeps Save off', await p.evaluate(() => document.querySelector('[data-act=saveRun]').disabled) && (await p.locator('#rdist').innerText()) === '4.00');
     await p.fill('[data-run=durSec]', '3000');
     check('Log run: the hero fills in live (no re-render: the field keeps focus)', (await p.locator('#rtime').innerText()) === '30:00' && await p.evaluate(() => document.activeElement && document.activeElement.dataset.run === 'durSec' && !document.querySelector('[data-act=saveRun]').disabled));
+    const dtw = await p.evaluate(() => { const d = document.querySelector('[data-run=date]').getBoundingClientRect().width, g = document.querySelector('[data-run=distKm]').closest('.grid2').getBoundingClientRect().width; return d / g; });
+    check('Log run: Date & time has the full width, so the time is not cut off', dtw >= 0.9, dtw.toFixed(2));
     check('fields you type in stay selectable', await p.evaluate(() => getComputedStyle(document.querySelector('[data-run=distKm]')).userSelect) === 'text');
     check('"3000" on the number pad → pace 7:30 /km', (await p.locator('#pace').innerText()) === '7:30');
     check('Log a run uses running blue', await p.evaluate(() => getComputedStyle(document.querySelector('button[data-act=saveRun]')).backgroundColor) === 'rgb(110, 168, 254)');
@@ -671,7 +673,9 @@ async function browserTests() {
     await p.waitForTimeout(400);
     check('Share backup (no share sheet in tests) saves a full backup', backup.app === 'lift-run-journey' && backup.data.sessions.length > 0);
     check('the one backup includes the photo (no separate photo backup)', Array.isArray(backup.data.photos) && backup.data.photos.length === 1 && /^data:image\/jpeg;base64,/.test(backup.data.photos[0].data));
-    check('More shows "Includes 1 photo" under Share backup', /Includes 1 photo · \d+\.\d MB/.test(await p.locator('main').innerText()));
+    check('More shows "Includes 1 photo" under Share backup', /Includes 1 photo · (\d+ KB|\d+\.\d MB)/.test(await p.locator('main').innerText()));
+    const fits = await p.evaluate(() => { const v = document.querySelector('.list .row .v'); v.textContent = 'Jakarta International Marathon 2027 · 300 days'; return [...document.querySelectorAll('main .list')].every(l => l.scrollWidth <= l.clientWidth + 1 && [...l.children].every(r => r.getBoundingClientRect().right <= l.getBoundingClientRect().right + 1)); });
+    check('More: a long value (race name) is shortened with … and never pushes rows past the card', fits);
     check('last backup date recorded (no reminder dot)', await p.locator('.tabbar .dot').count() === 0);
     const p2 = await ctx.newPage();
     const dialogs2 = []; p2.on('dialog', d => { dialogs2.push(d.message()); d.accept(); });

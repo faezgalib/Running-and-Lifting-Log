@@ -155,6 +155,7 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 textarea { resize: vertical; margin-top: 10px; min-height: 52px; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
 .grid2 > div { min-width: 0; }
+.half { width: calc(50% - 6px); }
 input { min-width: 0; }
 input[type=datetime-local], input[type=date] { font-size: 15px; padding: 12px 10px; }
 .pace { padding: 12px 0; font-weight: 600; }
@@ -172,7 +173,7 @@ input[type=datetime-local], input[type=date] { font-size: 15px; padding: 12px 10
 .stats span { font-size: 12px; color: var(--label); }
 
 /* ---------- lists ---------- */
-.list { display: grid; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.list { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .list .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 58px; padding: 10px 16px; background: transparent; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; width: 100%; cursor: pointer; }
 .list .row:last-child { border-bottom: 0; }
 .list .row > div { display: grid; min-width: 0; gap: 2px; }
@@ -187,8 +188,8 @@ input[type=datetime-local], input[type=date] { font-size: 15px; padding: 12px 10
 .list label.row { margin: 0; font-size: 15px; color: var(--text); position: relative; overflow: hidden; }
 .list .row.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .list .row .t { font-size: 16px; }
-.list .row .v { max-width: 52%; }
-.list .row .t { flex: 1; font-weight: 500; }
+.list .row .v { max-width: 52%; min-width: 0; flex: 0 1 auto; }
+.list .row .t { flex: 1 0 auto; white-space: nowrap; font-weight: 500; }
 .list .row .v { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list:empty { display: none; }
 .list > p { margin: 0; padding: 16px; }

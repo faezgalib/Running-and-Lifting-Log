@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v4.0';
+const APP_VERSION = 'v4.1';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -162,6 +162,8 @@ const DAY3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 // Distances in summaries: always one decimal ("9.0 km"), so the week cards line up.
+// File sizes: KB under 1 MB (so a small photo never shows "0.0 MB"), else MB with one decimal.
+const fmtSize = b => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
 const fmtKm = km => (Math.round((km || 0) * 10) / 10).toFixed(1);
 const chips = (name, opts, val) => `<div class="chips">${opts.map(([v, label]) => `<button class="chip ${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${name}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
 const weekKey = iso => { const d = parseLocal(iso); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return isoDate(d); };
@@ -885,10 +887,8 @@ routes.run = function run(id) {
       <div><label>Duration (h:mm:ss)</label><input class="rfield" inputmode="numeric" data-run="durSec" value="${r.durSec ? fmtDur(r.durSec) : ''}" placeholder="0:00:00"></div>
     </div>
     <span class="rquick">Quick entry: 4530 = 45:30</span>
-    <div class="grid2">
-      <div><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${r.avgHr ?? ''}" placeholder="bpm"></div>
-      <div><label>Date & time</label><input type="datetime-local" data-run="date" value="${r.date}"></div>
-    </div>
+    <label>Date & time</label><input type="datetime-local" data-run="date" value="${r.date}">
+    <div class="half"><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${r.avgHr ?? ''}" placeholder="bpm"></div>
     <label>Effort</label>${rpeBar(r.rpe)}
     <label>Location</label>${chips('rloc', LOCS.map(l => [l, l]), r.location)}
     <label>Sleep last night (h)</label>${chips('rsleep', SLEEP, r.sleep)}
@@ -1132,7 +1132,7 @@ routes.more = function more() {
   const agoTxt = ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `${ago} days ago`;
   const head = due ? 'Backup due' : lb ? `Backed up ${agoTxt}` : 'Not backed up yet';
   const sub = due ? (lb ? `Last backup ${agoTxt} · ${when}` : 'Never backed up') : lb ? when : 'Nothing to back up yet';
-  const photos = S.photos.length ? `Includes ${S.photos.length} photo${S.photos.length === 1 ? '' : 's'} · ${(photosSize() / 1048576).toFixed(1)} MB` : '';
+  const photos = S.photos.length ? `Includes ${S.photos.length} photo${S.photos.length === 1 ? '' : 's'} · ${fmtSize(photosSize())}` : '';
   const g = programNow();
   const race = [...S.races].filter(x => x.date >= today() && !x.resultSec).sort((x, y) => (x.date < y.date ? -1 : 1))[0];
   const bw = [...S.bodyweight].sort((x, y) => (x.date < y.date ? 1 : -1))[0];
@@ -1150,7 +1150,7 @@ routes.more = function more() {
   <div class="list">
     ${row('cal', '', 'Training program', g ? esc(`${g.p.answers.days} × ${g.p.answers.minutes} min`) : 'Optional', 'href="#/program"')}
     ${row('lift', '', 'Exercises', S.exercises.filter(e => !e.archived).length, 'href="#/exercises"')}
-    ${row('flag', 'run', 'Races', race ? `${esc(race.name)} · ${daysBetween(today(), race.date)} days` : S.races.length || 'Add a race', 'href="#/races"')}
+    ${row('flag', 'run', 'Races', race ? `${daysBetween(today(), race.date)} days · ${esc(race.name)}` : S.races.length || 'Add a race', 'href="#/races"')}
     ${row('scale', 'grey', 'Body weight', bw ? `${fmtKg(bw.kg)} kg` : '–', 'href="#/body"')}
   </div>
   <h2>Data</h2>

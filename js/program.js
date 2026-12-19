@@ -81,15 +81,38 @@ const baseName = n => n.replace(/\s*\(.*\)$/, '');
  * Returns { S, W, sets, sessions: [{ name, items: [{ m, n }] }], vol, notes, prioM }, or { fail }.
  */
 export function generate(answers, opts = {}) {
-  const g = build(answers, opts);
+  const g = balanced(answers, opts);
   if (!g.fail || (answers.split || 'Full body') === 'Full body') return g;
   // A split whose days cannot hold every muscle (very short sessions) falls back to Full body and says why.
-  const f = build({ ...answers, split: 'Full body' }, opts);
+  const f = balanced({ ...answers, split: 'Full body' }, opts);
   if (!f.fail) f.notes.unshift(`Full body instead of ${answers.split}: ${f.S} exercises a session are too few for that split.`);
   return f;
 }
 
-function build(a, { sets = 2, perSession, week = 0 }) {
+// Direct exercises a week for some muscles, and the sessions that train a muscle directly.
+const countOf = (g, ms) => g.sessions.reduce((t, s) => t + s.items.filter(x => ms.includes(x.m)).length, 0);
+const sessionsWith = (g, m) => g.sessions.filter(s => s.items.some(x => x.m === m)).length;
+// Back keeps up with chest: direct back exercises (lats + upper back) ≥ chest exercises a week, one fewer when Chest is a
+// priority and Back is not. Lats go in 2 sessions a week when the split has 2 days that may hold them.
+export const backShort = g => countOf(g, ['chest']) - (g.prioM.includes('chest') && !g.prioM.includes('lats') ? 1 : 0) - countOf(g, ['lats', 'upperback']);
+export const latsDaysPossible = g => g.sessions.filter(s => DAYTYPE[s.type].includes('lats')).length >= 2;
+const balanceOk = g => backShort(g) <= 0 && (!latsDaysPossible(g) || sessionsWith(g, 'lats') >= 2);
+
+// Builds with 0, 1, 2… back exercises placed before the priorities fill the week, until back keeps up with chest.
+function balanced(a, opts) {
+  let g = build(a, opts);
+  for (let k = 1; !g.fail && !balanceOk(g) && k <= 6; k++) {
+    const next = build(a, { ...opts, reserveBack: k });
+    if (next.fail) break;
+    g = next;
+  }
+  if (g.fail) return g;
+  if (backShort(g) > 0) g.notes.push('Back: no room to match chest in this split.');
+  else if (latsDaysPossible(g) && sessionsWith(g, 'lats') < 2) g.notes.push('Lats: one session a week only; rows train them too.');
+  return g;
+}
+
+function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
   const days = a.days, split = a.split || 'Full body', exp = a.exp || 'Over 3 years';
   const S = perSession || SLOTS_BY_SETS[sets][a.minutes], W = days * S;
   const have = new Set([...(a.equip || []), 'bodyweight']);
@@ -177,6 +200,13 @@ function build(a, { sets = 2, perSession, week = 0 }) {
   const bigs = BIG.filter(m => !prioM.includes(m) && base.includes(m));
   const short = bigs.filter(m => (vol[m] || 0) < 4);
   if (short.length) { const m = short[week % short.length]; const d = can(m, 4 + sets); if (d >= 0) add(m, d); }
+  // Back before the priorities (see balanced): lats first, so they land in a 2nd session, then upper back, in turn.
+  const backM = ['lats', 'upperback'].filter(m => base.includes(m));
+  for (let r = 0; r < reserveBack && backM.length; r++) {
+    const m = backM[r % backM.length], d = can(m, 19);
+    if (d < 0) break;
+    add(m, d);
+  }
   fillPrio(pLo); fill(bigs, 4 + sets - 1); fill(others, oLo); fillPrio(pHi);
   fill(runsALot ? others.filter(m => !LEGS.includes(m)) : others, oHi); // running 3+ times a week: legs stay at the lower amount
   // Priority muscles should get more than the same program without priorities; say so when there is no room.

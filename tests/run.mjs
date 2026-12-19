@@ -253,6 +253,8 @@ function unitTests() {
       for (const m of PG.TRACKED) if (!direct[m] && !g.notes.some(n => n.startsWith(PG.NAME[m]) || (m === 'fdelt' && n.startsWith('No overhead')))) flag(`${m} not trained and not explained`, tag);
       for (const m of PG.TRACKED) if ((g.vol[m] || 0) > 20) flag('a muscle over 20 sets a week', tag);
       if (prio.length && !g.prio.length && !g.notes.some(n => n.startsWith('Priorities off'))) flag('priorities dropped without a note', tag);
+      if (PG.backShort(g) > 0 && !g.notes.some(n => n.startsWith('Back: no room'))) flag('back below chest without a note', tag);
+      if (PG.latsDaysPossible(g) && g.sessions.filter(s => s.items.some(x => x.m === 'lats')).length < 2 && !g.notes.some(n => /^(Back: no room|Lats: one session)/.test(n))) flag('lats in one session without a note', tag);
     }
     check(`${runs} programs: no rule broken`, !Object.keys(bad).length, JSON.stringify(bad));
     let rot = 0;
@@ -277,6 +279,18 @@ function unitTests() {
     const runner = PG.generate({ days: 3, minutes: 60, prio: [], equip: GYM, cardio: '3–4' }, { sets: 2 });
     check('running 3+ times a week: legs get no extra sets', ['quads', 'hams', 'glutes', 'calves'].every(m => (runner.vol[m] || 0) <= (none.vol[m] || 0)));
     check('Get stronger: the 2 main lifts are compound lifts', PG.strengthLifts(g).length === 2 && PG.strengthLifts(g).every(n => !PG.isIsolation(n)), PG.strengthLifts(g).join(', '));
+  }
+
+  section('Training program: back keeps up with chest (3 × 75, Chest + Arms, gym with pull-up bar, 2 sets)');
+  {
+    const g = PG.generate({ days: 3, minutes: 75, prio: ['Chest', 'Arms'], equip: ['dumbbell', 'machine', 'cable', 'bodyweight', 'bar'] }, { sets: 2 });
+    const cnt = ms => g.sessions.reduce((t, s) => t + s.items.filter(x => ms.includes(x.m)).length, 0);
+    const list = g.sessions.map(s => s.items.map(x => x.n).join(', ')).join(' | ');
+    check('back gets at least 4 exercises a week, at most one fewer than chest (Chest is a priority)', cnt(['lats', 'upperback']) >= 4 && cnt(['lats', 'upperback']) >= cnt(['chest']) - 1, list);
+    check('lats in 2 sessions, one of them Pull Up', g.sessions.filter(s => s.items.some(x => x.m === 'lats')).length === 2 && list.includes('Pull Up'), list);
+    check('chest is still the most trained big muscle', PG.BIG.every(m => m === 'chest' || cnt([m]) <= cnt(['chest'])), list);
+    check('biceps and triceps still trained directly', cnt(['biceps']) >= 2 && cnt(['triceps']) >= 2, list);
+    check('no note: everything fits', !g.notes.some(n => /^(Back: no room|Lats: one session)/.test(n)), g.notes.join(' / '));
   }
 
   section('Training program: adapts to the trend');
@@ -745,7 +759,11 @@ async function browserTests() {
       check('Home without a program: "Start a session"', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
       await q.click('button[data-act=newPlan]');
       check('Plan offers a program (optional)', await q.locator('.offer', { hasText: 'Want a training program?' }).count() === 1);
-      await q.goto(URL + '#/program'); await q.waitForSelector('.pq');
+      // An exercise whose range the user changed (Face Pull 10–15) keeps it; small isolation on the default 8–12 gets 12–20.
+      // set: [name, lo, hi] changes one exercise's range; without it, returns every exercise (name, range).
+      const idbEx = set => q.evaluate(set => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const st = r.result.transaction('exercises', 'readwrite').objectStore('exercises'); st.getAll().onsuccess = ev => { const all = ev.target.result; if (set) { const e = all.find(x => x.name === set[0]); e.repMin = set[1]; e.repMax = set[2]; st.put(e).onsuccess = () => res(); } else res(all.map(x => `${x.name} ${x.repMin}-${x.repMax}`).join(', ')); }; }; }), set);
+      await idbEx(['Face Pull (Cable)', 10, 15]);
+      await q.goto(URL + '#/program'); await q.reload(); await q.waitForSelector('.pq');
       const pf = (k, v) => q.click(`button[data-act=pf][data-k="${k}"][data-v="${v}"]`);
       await pf('prio', 'Back'); await pf('prio', 'Shoulders'); await pf('prio', 'Glutes');
       check('at most 2 priority muscles', await q.locator('button[data-k=prio].on').count() === 2);
@@ -762,6 +780,24 @@ async function browserTests() {
       check('tabs read "Program #1–#3" (no "Day"); #2 shows Back & Hamstrings', (await q.locator('.seg button').allInnerTexts()).map(x => x.trim()).join('|') === 'Program #1|Program #2|Program #3' && (await q.locator('.dayhead h2').innerText()) === 'Back & Hamstrings' && /^Program #2 · /.test(await q.locator('.dayhead p').innerText()), (await q.locator('.seg button').allInnerTexts()).join('|'));
       const stored = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('meta').objectStore('meta').get('program').onsuccess = ev => res(ev.target.result?.value); }; }));
       check('program saved in meta (part of every backup)', stored && stored.sets === 2 && stored.perSession === 7 && stored.answers.prio.join() === 'Back,Shoulders');
+      const allRows = async () => { const out = []; for (let i = 0; i < 3; i++) { await q.click(`button[data-act=progDay][data-i="${i}"]`); out.push(...(await q.locator('.exl .row').allInnerTexts()).map(t => t.replace(/\s+/g, ' '))); } return out; };
+      let rows = await allRows();
+      check('small isolation exercises aim for 12–20 reps (lateral raise)', rows.some(t => /^\d+ Lateral Raise .* 12–20 reps$/.test(t)), rows.filter(t => /Lateral/.test(t)).join(' | '));
+      check('a range you changed is kept (Face Pull 10–15)', rows.some(t => /Face Pull \(Cable\).* 10–15 reps$/.test(t)), rows.filter(t => /Face Pull/.test(t)).join(' | '));
+      check('compound lifts keep their own range (8–12)', rows.some(t => /Lat Pulldown \(Cable\).* 8–12 reps$/.test(t)));
+      const rdl = 'Romanian Deadlift (Dumbbell)';
+      check('the program has Romanian Deadlift before replacing it', rows.some(t => t.includes(rdl)));
+      await q.evaluate(() => { window.__dialogs = []; });
+      await q.click(`.exl .row[data-n="${rdl}"]`).catch(async () => { await q.click('button[data-act=progDay][data-i="1"]'); await q.click(`.exl .row[data-n="${rdl}"]`); });
+      await q.waitForTimeout(400);
+      rows = await allRows();
+      check('tap an exercise → "Replace …?" → it is gone and another hamstring exercise takes its place', (await q.evaluate(() => window.__dialogs.join(' '))).includes(`Replace ${rdl}?`) && !rows.some(t => t.includes(rdl)) && rows.some(t => / Hamstrings /.test(t)), rows.filter(t => /Hamstrings/.test(t)).join(' | '));
+      await q.click('button[data-act=progEdit]');
+      check('Change answers lists it under "Not in your program"', await q.locator(`button[data-act=pfUnavoid][data-v="${rdl}"]`).count() === 1);
+      await q.click(`button[data-act=pfUnavoid][data-v="${rdl}"]`);
+      await q.click('button[data-act=createProgram]'); await q.waitForSelector('.exl');
+      check('× brings it back', (await allRows()).some(t => t.includes(rdl)));
+      await q.click('button[data-act=progDay][data-i="0"]');
       await q.goto(URL); await q.waitForSelector('.hero');
       check('Home shows nothing of the program ("Start a session")', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
       await q.click('button[data-act=newPlan]');
@@ -808,6 +844,8 @@ async function browserTests() {
       await q.click('button[data-act=progStop]'); await q.waitForTimeout(300);
       await q.goto(URL); await q.waitForSelector('.hero');
       check('Stop program: Lift is a free plan again', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
+      const back = await idbEx();
+      check('Stop program: ranges come back (lateral raise 8–12, Face Pull still 10–15)', /Lateral Raise \(Cable\) 8-12/.test(back) && /Lateral Raise \(Dumbbell\) 8-12/.test(back) && /Face Pull \(Cable\) 10-15/.test(back), back);
       await q.click('button[data-act=newPlan]');
       await q.click('button[data-act=hideOffer]');
       await q.goto(URL + '#/plan'); await q.waitForTimeout(200);

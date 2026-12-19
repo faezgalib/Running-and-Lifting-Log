@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v4.1';
+const APP_VERSION = 'v4.2';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -1257,12 +1257,12 @@ async function adaptProgram() {
   const skipped = skippedTwice(prog.map(s => ({ plannedNames: s.program.planned.map(nameOf), doneNames: did(s).map(nameOf) })))
     .filter(n => !(p.answers.avoid || []).includes(n) && !(p.kept || []).includes(n));
   np.suggest = skipped[0] || null;
-  if (JSON.stringify(np) !== JSON.stringify(p)) await setMeta('program', np);
+  if (JSON.stringify(np) !== JSON.stringify(p)) await setMeta('program', lightReps(np));
 }
 
 const pfDefaults = () => {
   const runs = S.runs.filter(r => daysBetween(r.date, isoDate(new Date())) <= 28).length / 4;
-  return { goal: 'Build muscle', exp: 'Over 3 years', days: 3, split: 'Full body', minutes: 60, prio: [], equip: ['dumbbell', 'bodyweight'], noMachines: [], cardio: runs >= 5 ? '5+' : runs >= 3 ? '3–4' : runs >= 1 ? '1–2' : 'None', easy: [], runsPerWeek: runs };
+  return { goal: 'Build muscle', exp: 'Over 3 years', days: 3, split: 'Full body', minutes: 60, prio: [], equip: ['dumbbell', 'bodyweight'], noMachines: [], cardio: runs >= 5 ? '5+' : runs >= 3 ? '3–4' : runs >= 1 ? '1–2' : 'None', easy: [], avoid: [], runsPerWeek: runs };
 };
 const pchips = (k, opts, on) => `<div class="chips">${opts.map(([v, l]) => `<button class="chip ${on(v) ? 'on' : ''}" data-act="pf" data-k="${k}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
 function programForm() {
@@ -1291,6 +1291,7 @@ function programForm() {
     <label>Equipment you have</label>${pchips('equip', EQUIPMENT.map(x => x), many('equip'))}${f.equip.includes('machine') ? '<button class="link" data-act="pfMachines">Which machines? ›</button>' : ''}
     <label>Cardio per week</label>${pchips('cardio', ['None', '1–2', '3–4', '5+'].map(x => [x, x]), one('cardio'))}${runs ? `<p class="auto">From your logged runs: about ${runs} a week</p>` : ''}
     <label>Anything to go easy on? <span class="opt">optional</span></label>${pchips('easy', ['Knees', 'Lower back', 'Shoulders', 'Wrists'].map(x => [x, x]), many('easy'))}<p class="hint">If something hurts, check with a professional.</p>
+    ${f.avoid?.length ? `<label>Not in your program</label><p class="hint">Exercises you replaced. Tap × to bring one back.</p><div class="chips">${f.avoid.map(n => `<button class="chip" data-act="pfUnavoid" data-v="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}
   </section>
   <div class="actions"><button class="btn primary wide" data-act="createProgram">${progState() ? 'Update program' : 'Create program'}</button></div>`;
 }
@@ -1310,7 +1311,7 @@ routes.program = function program() {
   const row = x => {
     const ex = byExName(x.n);
     const reps = ex ? `${ex.repMin}–${ex.repMax} reps` : '';
-    return `<div class="row"><div class="l"><span class="num">${++k}</span><div><div class="nm">${esc(x.n)}</div><div class="mu">${MUSCLE_LABEL[x.m]}${g.prioM.includes(x.m) ? '<span class="pri">Priority</span>' : ''}</div></div></div><div class="right"><b>${g.deload ? deloadSets(g.sets) : g.sets} sets</b><span>${reps}</span></div></div>`;
+    return `<button class="row" data-act="progReplaceEx" data-n="${esc(x.n)}"><div class="l"><span class="num">${++k}</span><div><div class="nm">${esc(x.n)}</div><div class="mu">${MUSCLE_LABEL[x.m]}${g.prioM.includes(x.m) ? '<span class="pri">Priority</span>' : ''}</div></div></div><div class="right"><b>${g.deload ? deloadSets(g.sets) : g.sets} sets</b><span>${reps}</span></div></button>`;
   };
   const why = [
     `${a.days} days × ${g.S} exercises, ${g.sets} sets each — fits ${a.minutes} min. The number of exercises follows how you actually train: it changes by one when your last sessions show a clear trend, at most once a week.`,
@@ -1328,11 +1329,41 @@ routes.program = function program() {
   <div class="seg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">${g.sessions.length <= 3 ? 'Program ' : ''}#${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
   <div class="dayhead"><h2>${esc(day.name)}</h2><p>Program #${show + 1}${show === g.today ? ' · next' : ''} · ${day.items.length} exercises · ${g.deload ? deloadSets(g.sets) : g.sets} sets</p></div>
   <div class="list exl">${day.items.map(row).join('')}</div>
+  <p class="hint center">Tap an exercise to replace it.</p>
   <details class="card why"><summary>Why this program</summary><ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>
   <div class="actions"><button class="btn wide" data-act="progEdit">Change answers</button></div>
   <div class="center"><button class="dellink" data-act="progStop">Stop program</button></div>`;
 };
 routes.program.tab = 'more';
+
+// Small isolation exercises (side and rear delts, calves, core) aim for 12–20 reps while they are in the program,
+// unless their range was changed from the default 8–12. The old range comes back with restoreReps().
+const LIGHT = ['sdelt', 'rdelt', 'calves', 'abs'];
+function lightReps(p) {
+  const g = programNow(p);
+  if (!g) return p;
+  const prevReps = { ...(p.prevReps || {}) };
+  for (const s of g.sessions) for (const x of s.items) {
+    const ex = byExName(x.n);
+    if (!ex || !LIGHT.includes(x.m) || prevReps[ex.id] || ex.format === 'hold' || ex.format === 'dist' || ex.repMin !== 8 || ex.repMax !== 12) continue;
+    prevReps[ex.id] = [ex.repMin, ex.repMax]; ex.repMin = 12; ex.repMax = 20; save('exercises', ex);
+  }
+  return { ...p, prevReps };
+}
+
+// Leave one exercise out of the program; the next option for that muscle takes its place. Undone in Change answers.
+function replaceInProgram(n) {
+  const p = progState();
+  const np = { ...p, answers: { ...p.answers, avoid: [...new Set([...(p.answers.avoid || []), n])] }, suggest: p.suggest === n ? null : p.suggest };
+  const g = programNow(np);
+  if (!g) { tell(`No program fits without ${n}. Change your answers to make room.`, 'Not replaced'); return; }
+  const m = programNow(p)?.sessions.flatMap(s => s.items).find(x => x.n === n)?.m;
+  const gone = m && !g.sessions.some(s => s.items.some(x => x.m === m));
+  setMeta('program', lightReps(np));
+  if (draft?.program && !draft.program.free && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan uses the new list
+  toast(gone ? `${MUSCLE_LABEL[m]}: no other option, left out` : 'Replaced from the next session');
+  rerender();
+}
 
 // Get stronger: the two main lifts use 3–6 reps; their own ranges come back when the program stops or changes goal.
 function restoreReps(p) {
@@ -1553,13 +1584,13 @@ const actions = {
     const { runsPerWeek, ...answers } = f;
     const lifts = sortByStart(doneSessions().filter(s => s.entries.some(e => liftSets(e) > 0)));
     const sets = setsHabit(lifts, liftSets);
-    const p = { answers: { ...answers, avoid: old?.answers.avoid || [] }, created: isoDate(new Date()), sets, perSession: SLOTS_BY_SETS[sets][answers.minutes], next: 0, changes: [], prevReps: {} };
+    const p = { answers: { ...answers, avoid: answers.avoid || [] }, created: isoDate(new Date()), sets, perSession: SLOTS_BY_SETS[sets][answers.minutes], next: 0, changes: [], prevReps: {} };
     restoreReps(old);
     if (answers.goal === 'Get stronger') {
       const g = genProgram(p.answers, { sets, perSession: p.perSession });
       for (const n of g.fail ? [] : strengthLifts(g)) { const ex = byExName(n); if (ex) { p.prevReps[ex.id] = [ex.repMin, ex.repMax]; ex.repMin = 3; ex.repMax = 6; save('exercises', ex); } }
     }
-    setMeta('program', p);
+    setMeta('program', lightReps(p));
     if (draft && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan starts from the new program
     ui.progForm = null; ui.progMachines = false; ui.progDay = null;
     toast(old ? 'Program updated' : 'Program created');
@@ -1577,9 +1608,15 @@ const actions = {
     const p = progState(), c = p.changes[+el.dataset.i];
     const np = { ...p, changes: p.changes.map((x, i) => (i === +el.dataset.i ? { ...x, undone: true } : x)) };
     if (c.kind === 'pace') np.perSession = c.from; else np.sets = c.from;
-    setMeta('program', np); toast('Undone'); rerender();
+    setMeta('program', lightReps(np)); toast('Undone'); rerender();
   },
-  progReplace: () => { const p = progState(); setMeta('program', { ...p, answers: { ...p.answers, avoid: [...(p.answers.avoid || []), p.suggest] }, suggest: null }); toast('Replaced from the next session'); rerender(); },
+  progReplace: () => { const p = progState(); replaceInProgram(p.suggest); },
+  progReplaceEx: async el => {
+    const n = el.dataset.n;
+    if (!(await ask('The next option takes its place from the next session. You can bring it back in Change answers.', { title: `Replace ${n}?`, ok: 'Replace' }))) return;
+    replaceInProgram(n);
+  },
+  pfUnavoid: el => { ui.progForm.avoid = ui.progForm.avoid.filter(x => x !== el.dataset.v); rerender(); },
   progKeep: () => { const p = progState(); setMeta('program', { ...p, kept: [...(p.kept || []), p.suggest], suggest: null }); rerender(); },
   rmPlan: el => { draft.exIds.splice(+el.dataset.i, 1); saveDraft(); rerender(); },
   copyLast: el => {

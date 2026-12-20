@@ -7,9 +7,10 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { sampleHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
+import { sampleHevyCsv, cardioHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
+import { convertHevy } from '../js/hevy.js';
 import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict, targetHits } from '../js/recommend.js';
-import { classify, STARTER, ADDED_V24, ADDED_V213, ADDED_V30 } from '../js/seed.js';
+import { classify, STARTER, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44 } from '../js/seed.js';
 import { searchExercises, typoDistance } from '../js/search.js';
 import { musclesOf, MUSCLE_NAMES, MUSCLE_MAP } from '../js/muscles.js';
 import * as PG from '../js/program.js';
@@ -344,6 +345,84 @@ function unitTests() {
     check('skipped once → nothing', PG.skippedTwice([{ plannedNames: ['A'], doneNames: [] }, { plannedNames: ['A'], doneNames: ['A'] }]).length === 0);
     check('deload every 6th week, half the sets rounded up', PG.isDeloadWeek(5) && !PG.isDeloadWeek(4) && PG.isDeloadWeek(11) && PG.deloadSets(2) === 1 && PG.deloadSets(3) === 2);
     check('program week from the start date', PG.programWeek('2026-11-01', '2026-11-07T10:00') === 0 && PG.programWeek('2026-11-01', '2026-11-08') === 1);
+  }
+
+  section('v4.4: the program follows the equipment you have now');
+  {
+    const base = { goal: 'Build muscle', exp: 'Over 3 years', days: 3, split: 'Full body', minutes: 60, prio: [], equip: ['dumbbell', 'bodyweight'], noMachines: [], cardio: '3–4', easy: [], avoid: [] };
+    const items = g => g.sessions.flatMap(s => s.items), eq = n => PG.equipOf(n), NEW = ['machine', 'cable'];
+    const gymA = { ...base, equip: [...base.equip, ...NEW] };
+    for (const [days, minutes, split] of [[3, 60, 'Full body'], [2, 60, 'Full body'], [4, 60, 'Upper / Lower'], [5, 75, 'Upper / Lower + PPL'], [6, 90, 'Push / Pull / Legs']]) {
+      const g = PG.generate({ ...gymA, days, minutes, split }, { sets: 2, fresh: NEW });
+      const miss = PG.TRACKED.filter(m => items(g).some(x => x.m === m) && PG.NEED[m].some(n => NEW.includes(eq(n))) && !items(g).some(x => x.m === m && NEW.includes(eq(x.n))));
+      check(`added machines + cables (${days} × ${minutes}, ${split}): every muscle with a machine or cable option uses one`, !miss.length, miss.join(', '));
+    }
+    const g = PG.generate(gymA, { sets: 2, fresh: NEW }), names = items(g).map(x => x.n);
+    check('the shoulder press slot uses the machine; RDL gives way to a leg curl machine', names.includes('Seated Shoulder Press (Machine)') && names.some(n => /Leg Curl \(Machine\)/.test(n)), names.join(', '));
+    check('dumbbells still show up in the same week (variety, no ranking)', items(g).some(x => eq(x.n) === 'dumbbell'), names.join(', '));
+    const noCable = PG.generate({ ...gymA, equip: ['dumbbell', 'bodyweight', 'machine'] }, { sets: 2 });
+    check('equipment removed: no cable exercise is left', !items(noCable).some(x => eq(x.n) === 'cable'), items(noCable).map(x => x.n).join(', '));
+    const before = PG.generate(base, { sets: 2 }), same = PG.generate(gymA, { sets: 2 });
+    check('without the Change answers diff, nothing is forced (same rules as before)', items(before).length === items(same).length);
+    // B: the rotation moves on each cycle, so a one-slot muscle does not always get its first option.
+    const c0 = PG.generate(gymA, { sets: 2, week: 0 }), c1 = PG.generate(gymA, { sets: 2, week: 1 });
+    const pickOf = (gg, m) => items(gg).filter(x => x.m === m).map(x => x.n).join();
+    const moved = ['fdelt', 'rdelt', 'upperback', 'hams'].filter(m => pickOf(c0, m) !== pickOf(c1, m));
+    check('next cycle: one-slot muscles move to another option (front delts, rear delts, upper back, hamstrings)', moved.length >= 3, moved.join(', '));
+    // D: Multi press (chest + shoulder) allows both machine presses.
+    const labels = PG.MACHINES.map(([k]) => k), mOnly = { ...base, equip: ['dumbbell', 'bodyweight', 'machine'] };
+    check('"Multi press (chest + shoulder)" is a machine choice that gives Chest Press and Seated Shoulder Press', PG.MACHINES.some(([k, ns]) => k === PG.MULTI_PRESS && ns.join() === 'Chest Press (Machine),Seated Shoulder Press (Machine)'));
+    const onlyMulti = PG.generate({ ...mOnly, noMachines: labels.filter(k => k !== PG.MULTI_PRESS) }, { sets: 2, fresh: ['machine'] });
+    const mach = items(onlyMulti).filter(x => eq(x.n) === 'machine').map(x => x.n);
+    check('only Multi press ticked: the machine presses appear, no other machine', mach.length > 0 && mach.every(n => ['Chest Press (Machine)', 'Seated Shoulder Press (Machine)'].includes(n)), mach.join(', '));
+    const none = PG.generate({ ...mOnly, noMachines: labels }, { sets: 2, fresh: ['machine'] });
+    check('every machine unticked (Multi press too): no machine exercise', !items(none).some(x => eq(x.n) === 'machine'));
+    const chestOff = PG.generate({ ...mOnly, noMachines: ['Chest press'] }, { sets: 2, fresh: ['machine'] });
+    check('Chest press unticked but Multi press ticked: the chest press machine is still allowed', items(chestOff).some(x => x.n === 'Chest Press (Machine)'), items(chestOff).map(x => x.n).join(', '));
+  }
+
+  section('v4.4: Knee Drive (Band)');
+  {
+    const k = classify('Knee Drive (Band)');
+    check('Knee Drive (Band): mobility, reps per side, in the starter list and added on update', k.kind === 'mobility' && k.format === 'r' && k.perSide && STARTER.includes('Knee Drive (Band)') && ADDED_V44.includes('Knee Drive (Band)'), JSON.stringify([k.kind, k.format, k.perSide]));
+    check('Knee Drive is a running drill: not on the muscle map', musclesOf(k) === null);
+  }
+
+  section('v4.4: bike and swim');
+  {
+    const legs = classify('Goblet Squat'), bench = classify('Bench Press (Dumbbell)');
+    const ses = e => ({ id: 's', start: '2026-11-15T06:40', location: 'Home', status: 'done', entries: [{ exId: e.id, order: 0, sets: [{ w: 20, r: 10 }, { w: 20, r: 10, rir: 2 }] }] });
+    const ctx = { location: 'Home', start: '2026-11-18T06:40', position: 0 };
+    const bike = (min, date = '2026-11-17T10:40') => ({ id: 'b', date, sport: 'bike', setting: 'Indoor', durSec: min * 60, dist: 30 });
+    const base = recommend(legs, ctx, { sessions: [ses(legs)] });
+    let r = recommend(legs, ctx, { sessions: [ses(legs)], activities: [bike(95)] });
+    check('95 min bike ride 20 h before → −1 rep for legs, with the reason', r.repsBySet.join() === base.repsBySet.map(x => x - 1).join() && r.reasons.some(x => x === 'Long bike ride in the last 36 h (95 min) → −1 rep for legs.'), `${base.repsBySet} → ${r.repsBySet} ${r.reasons}`);
+    r = recommend(legs, ctx, { sessions: [ses(legs)], activities: [bike(60)] });
+    check('60 min bike ride → no change', r.repsBySet.join() === base.repsBySet.join(), `${r.repsBySet}`);
+    r = recommend(legs, ctx, { sessions: [ses(legs)], activities: [bike(95, '2026-11-16T06:00')] });
+    check('long bike ride more than 36 h before → no change', r.repsBySet.join() === base.repsBySet.join());
+    const long = { id: 'r', date: '2026-11-17T06:00', type: 'Long', distKm: 18, durSec: 6600 };
+    r = recommend(legs, ctx, { sessions: [ses(legs)], runs: [long], activities: [bike(120)] });
+    check('long run + long bike ride → still −1, not −2', r.repsBySet.join() === base.repsBySet.map(x => x - 1).join() && r.reasons.filter(x => /^Long (run|bike ride)/.test(x)).length === 1, `${r.repsBySet} ${r.reasons}`);
+    r = recommend(bench, ctx, { sessions: [ses(bench)], activities: [bike(120)] });
+    check('a long bike ride does not change chest', r.reasons.every(x => !/bike/.test(x)));
+    const swim = { id: 'w', date: '2026-11-17T10:40', sport: 'swim', durSec: 7200, dist: 3000 };
+    r = recommend(legs, ctx, { sessions: [ses(legs)], activities: [swim] });
+    check('a long swim does not change legs (bike only)', r.repsBySet.join() === base.repsBySet.join());
+    // Overview: bike and swim counted on their own; running km, runs and pace unchanged.
+    const runs = [{ id: 'r1', date: '2026-11-27T06:00', type: 'Easy', distKm: 6, durSec: 2880, location: 'Home' }];
+    const acts = [{ id: 'a1', date: '2026-11-20T18:00', sport: 'bike', durSec: 4500, dist: 32, location: 'Gym' },
+      { id: 'a2', date: '2026-11-21T18:00', sport: 'swim', durSec: 1680, dist: 1000, location: 'Offshore' },
+      { id: 'a3', date: '2026-10-10T18:00', sport: 'bike', durSec: 3600, dist: null, location: 'Home' }];
+    const o0 = overview([], runs, () => null, '2026-11-28', 30), o = overview([], runs, () => null, '2026-11-28', 30, acts);
+    check('overview: 1 bike ride + 1 swim now (1h 43m), 1 bike ride before', o.cur.bikes === 1 && o.cur.swims === 1 && o.cur.actSec === 6180 && o.prev.bikes === 1 && o.prev.swims === 0, JSON.stringify([o.cur.bikes, o.cur.swims, o.cur.actSec, o.prev.bikes]));
+    check('overview: running runs, km and easy pace are unchanged by bike and swim', o.cur.runs === o0.cur.runs && o.cur.km === o0.cur.km && o.cur.easyPace === o0.cur.easyPace);
+    check('overview: where you trained counts bike and swim with a location', o.cur.loc.Gym === 1 && o.cur.loc.Offshore === 1 && o.cur.loc.Home === 1 && o.prev.loc.Home === 1, JSON.stringify(o.cur.loc));
+    // Hevy: Cycling and Swimming rows become bike and swim, not lift entries.
+    const h = convertHevy(cardioHevyCsv(), '', []);
+    const hb = h.activities.find(a => a.sport === 'bike'), hs = h.activities.find(a => a.sport === 'swim');
+    check('Hevy: Cycling → bike (30 km, 60 min), Swimming → swim (1,200 m, 30 min)', hb && hb.dist === 30 && hb.durSec === 3600 && hs && hs.dist === 1200 && hs.durSec === 1800, JSON.stringify(h.activities));
+    check('Hevy: bike and swim are not lift entries; the lift stays', h.sessions.length === 1 && h.sessions[0].entries.length === 1 && !h.exercises.some(e => /cycling|swimming/i.test(e.name)) && h.runs.length === 0, JSON.stringify(h.exercises.map(e => e.name)));
   }
 }
 
@@ -702,6 +781,61 @@ async function browserTests() {
     check('Back on Home leaves the app', await back() === 'LEFT APP');
     await p.goForward(); await p.waitForSelector('.hero');
 
+    section('Bike and swim (log only)');
+    {
+      await tab('Home');
+      const kmBefore = await p.locator('.wk .km b').innerText();
+      await p.click('button[data-h="#/run/new"]');
+      check('Log: Run · Bike · Swim on a new entry, Run chosen', (await p.locator('.sportseg button').allInnerTexts()).join() === 'Run,Bike,Swim' && (await p.locator('.sportseg button.on').innerText()) === 'Run');
+      await p.click('.sportseg button[data-val=bike]');
+      const b0 = await p.evaluate(() => { const b = document.querySelector('[data-act=saveRun]'); return { h: document.querySelector('header.top h1').textContent, dis: b.disabled, t: b.textContent.trim(), on: document.querySelector('.chip.on[data-name=rset]')?.textContent, form: document.querySelector('section.card.form').innerText }; });
+      check('Bike: "Log bike ride", Indoor chosen, Save waits for the time ("Add time")', b0.h === 'Log bike ride' && b0.dis && b0.t === 'Add time' && b0.on === 'Indoor', JSON.stringify(b0).slice(0, 200));
+      check('Bike: no type, race or sleep question', !/Type|Sleep last night|Race name/.test(b0.form));
+      // A day of this week other than today, so the week strip shows the bike day.
+      const dayIso = await p.evaluate(() => { const t = new Date(), mon = new Date(t); mon.setDate(t.getDate() - ((t.getDay() + 6) % 7)); const d = t.getDay() === 1 ? new Date(t.getTime() + 6 * 864e5) : mon; const pad = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; });
+      await p.fill('[data-run=date]', `${dayIso}T07:00`);
+      await p.fill('[data-run=durSec]', '11500');
+      check('Bike: time alone switches Save on', await p.evaluate(() => !document.querySelector('[data-act=saveRun]').disabled) && (await p.locator('#rtime').innerText()) === '1:15:00');
+      await p.fill('[data-run=dist]', '32');
+      check('Bike: the card shows 32.00 km, 25.6 km/h and 1:15:00 while typing', (await p.locator('#rdist').innerText()) === '32.00' && (await p.locator('#pace').innerText()) === '25.6' && /avg km\/h/.test(await p.locator('#rhero').innerText()));
+      check('Bike form fits the phone width', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await p.click('button[data-act=chip][data-name=rloc][data-val=Gym]');
+      await p.click('button[data-act=saveRun]');
+      check('Bike saved → Home with "Bike ride saved"', (await where()) === '#/' && (await p.locator('.toast').allInnerTexts()).some(t => t.includes('Bike ride saved')));
+      check('Home: running km unchanged by the bike ride', (await p.locator('.wk .km b').innerText()) === kmBefore, `${kmBefore} → ${await p.locator('.wk .km b').innerText()}`);
+      const strip = await p.evaluate(iso => { const mon = new Date(); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7)); const i = Math.round((new Date(iso + 'T12:00') - new Date(mon.getFullYear(), mon.getMonth(), mon.getDate(), 12)) / 864e5); return document.querySelectorAll('.wkdays > div')[i]?.querySelector('i').className; }, dayIso);
+      check('Home: the bike day is blue on the week strip; the key says "cardio"', /^(r|lr)$/.test(strip) && /cardio/.test(await p.locator('.wk .key').innerText()), strip);
+      check('Home: no bike or swim count in This week', !/bike|swim/i.test(await p.locator('.wkcard').innerText()));
+      const recent = await p.locator('.recent-home').innerText();
+      check('Home Recent: "Indoor bike" with 32 km · 1:15:00 · 25.6 km/h', /Indoor bike\s+32 km · 1:15:00 · 25\.6 km\/h/.test(recent), recent.replace(/\n/g, ' / '));
+      await p.click('button[data-h="#/run/new"]');
+      check('the next new entry starts again at Run', (await p.locator('.sportseg button.on').innerText()) === 'Run' && (await p.locator('header.top h1').innerText()) === 'Log run');
+      await p.click('.sportseg button[data-val=swim]');
+      check('Swim: "Log swim", Pool chosen, distance in metres', (await p.locator('header.top h1').innerText()) === 'Log swim' && (await p.locator('.chip.on[data-name=rset]').innerText()) === 'Pool' && /Distance \(m\)/.test(await p.locator('section.card.form').innerText()));
+      await p.fill('[data-run=dist]', '1000'); await p.fill('[data-run=durSec]', '2800');
+      check('Swim: the card shows 1,000 m and 2:48 /100 m', (await p.locator('#rdist').innerText()) === '1,000' && (await p.locator('#pace').innerText()) === '2:48' && /pace \/100 m/.test(await p.locator('#rhero').innerText()));
+      await p.click('button[data-act=saveRun]');
+      check('Swim saved → Home with "Swim saved"', (await where()) === '#/' && (await p.locator('.toast').allInnerTexts()).some(t => t.includes('Swim saved')));
+      await tab('History');
+      const hist = await p.locator('main').innerText();
+      check('History: Pool swim (1,000 m, 2:48 /100 m) and Indoor bike (32 km, 25.6 km/h) rows', /Pool swim[\s\S]*1,000 m\s+2:48 \/100 m/.test(hist) && /Indoor bike[\s\S]*32 km\s+25\.6 km\/h/.test(hist), hist.slice(0, 300).replace(/\n/g, ' / '));
+      await p.click('.seg button[data-val=run]');
+      const cardio = await p.locator('.histlist a.row').evaluateAll(rs => rs.map(r => r.getAttribute('href')));
+      check('History: the "Cardio" filter shows runs, bike and swim, no sessions', (await p.locator('.seg button.on').innerText()) === 'Cardio' && cardio.length > 2 && cardio.every(h => h.startsWith('#/run/')) && /Indoor bike/.test(await p.locator('main').innerText()));
+      await p.click('.histlist a.row:has-text("Pool swim")');
+      check('edit a swim: title "Swim", no Run · Bike · Swim switch', (await p.locator('header.top h1').innerText()) === 'Swim' && await p.locator('.sportseg').count() === 0);
+      await p.fill('[data-run=dist]', '1500'); await p.click('button[data-act=saveRun]');
+      check('edited swim → back to History with 1,500 m', (await where()) === '#/history' && /Pool swim[\s\S]*1,500 m/.test(await p.locator('main').innerText()));
+      await p.click('.histlist a.row:has-text("Indoor bike")');
+      await p.click('button[data-act=delAct]'); await p.waitForTimeout(300);
+      check('delete a bike ride (after confirm) → gone from History', (await where()) === '#/history' && !/Indoor bike/.test(await p.locator('main').innerText()));
+      await tab('Progress'); await p.click('.tabs button:has-text("Overview")'); await p.waitForSelector('.ov-run');
+      const ov = await p.locator('.ov-act').innerText().catch(() => '');
+      check('Overview: a "Bike and swim" card next to Running', /Bike and swim[\s\S]*0\s+bike rides[\s\S]*1\s+swim\b[\s\S]*\d+m\s+time/.test(ov), ov.replace(/\n/g, ' / '));
+      await p.click('.tabs button:has-text("Lifting")');
+      await tab('Home');
+    }
+
     section('Backup and restore');
     await tab('More');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('button[data-act=shareBackup]')]);
@@ -727,6 +861,14 @@ async function browserTests() {
     await p2.setInputFiles('#restoreFile', txtPath); await p2.waitForTimeout(1200);
     check('restore accepts the shared .txt backup', /Backup from/.test(await styled2()) && (await p2.locator('.toast').allInnerTexts()).some(x => /restored/i.test(x)));
     check('share uses a plain-text file (allowed by Android)', /name\.replace\(\/\\\.json\$\/, '\.txt'\)/.test(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8')) && /type: 'text\/plain'/.test(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8')));
+    check('the backup includes bike and swim', Array.isArray(backup.data.activities) && backup.data.activities.length === 1 && backup.data.activities[0].sport === 'swim' && backup.data.activities[0].dist === 1500);
+    // An older backup (before v4.4) has no bike/swim at all: it restores without error and leaves none.
+    const oldPath = path.join(tmp, 'backup-old.json'); const old = JSON.parse(fs.readFileSync(backupPath, 'utf8')); delete old.data.activities; fs.writeFileSync(oldPath, JSON.stringify(old));
+    await p2.evaluate(() => { window.__dialogs.length = 0; });
+    await p2.setInputFiles('#restoreFile', oldPath); await p2.waitForTimeout(1200);
+    const oldToasts = await p2.locator('.toast').allInnerTexts();
+    await p2.goto(URL + '#/history'); await p2.waitForTimeout(300);
+    check('an old backup without bike/swim restores fine (none left)', oldToasts.some(x => /restored/i.test(x)) && !/Pool swim/.test(await p2.locator('main').innerText()), oldToasts.join(' | '));
     await p2.close();
 
     section('Offline and version');
@@ -767,8 +909,8 @@ async function browserTests() {
         r.onsuccess = () => { const t = r.result.transaction('sessions', 'readwrite'); t.objectStore('sessions').put({ id: 'old-s', start: '2026-11-01T07:00', end: '2026-11-01T08:00', location: 'Home', status: 'done', entries: [] }); t.oncomplete = () => { r.result.close(); res(); }; t.onerror = rej; };
       }));
       await q.goto(URL); await q.waitForSelector('.hero');
-      const after = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const d = r.result; d.transaction('sessions').objectStore('sessions').get('old-s').onsuccess = ev => res({ v: d.version, old: !!ev.target.result, photos: d.objectStoreNames.contains('photos') }); }; }));
-      check('old data survives the update and the photos store is added', after.v === 2 && after.old && after.photos, JSON.stringify(after));
+      const after = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const d = r.result; d.transaction('sessions').objectStore('sessions').get('old-s').onsuccess = ev => res({ v: d.version, old: !!ev.target.result, photos: d.objectStoreNames.contains('photos'), acts: d.objectStoreNames.contains('activities') }); }; }));
+      check('old data survives the update; the photos and activities (bike/swim) stores are added', after.v === 3 && after.old && after.photos && after.acts, JSON.stringify(after));
       await c.close();
     }
 
@@ -792,7 +934,7 @@ async function browserTests() {
       check('at most 2 priority muscles', await q.locator('button[data-k=prio].on').count() === 2);
       for (const e of ['machine', 'cable', 'smith', 'bar']) await pf('equip', e);
       await q.click('button[data-act=pfMachines]');
-      check('"Which machines?" lists the machines, all ticked', await q.locator('.mlist .row').count() === 10 && await q.locator('.mlist .ck.off').count() === 0);
+      check('"Which machines?" lists the machines (Multi press included), all ticked', await q.locator('.mlist .row').count() === PG.MACHINES.length && PG.MACHINES.length === 11 && await q.locator('.mlist .ck.off').count() === 0);
       await q.click('button[data-act=pfMachines]:has-text("Done")');
       await q.click('button[data-act=createProgram]'); await q.waitForSelector('.exl');
       const names = await q.locator('.exl .nm').allInnerTexts();
@@ -854,6 +996,20 @@ async function browserTests() {
       check('after Finish: Home still says only "Start a session"', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
       await q.goto(URL + '#/program'); await q.waitForSelector('.exl');
       check('after Finish: Program #2 is next', /^Program #2 · next/.test(await q.locator('.dayhead p').innerText()), await q.locator('.dayhead p').innerText());
+      // v4.4: Change answers keeps the timeline, and equipment just added shows up at once.
+      const progMeta = () => q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('meta').objectStore('meta').get('program').onsuccess = ev => res(ev.target.result.value); }; }));
+      await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const st = r.result.transaction('meta', 'readwrite').objectStore('meta'); st.get('program').onsuccess = ev => { const v = ev.target.result.value; const d = new Date(); d.setDate(d.getDate() - 14); v.created = d.toISOString().slice(0, 10); st.put({ id: 'program', value: v }).onsuccess = res; }; }; }));
+      await q.reload(); await q.waitForSelector('.exl');
+      const pm0 = await progMeta();
+      check('week 3 of 6 before Change answers', /week 3 of 6/.test(await q.locator('.card .muted.small').first().innerText()));
+      await q.click('button[data-act=progEdit]'); await pf('equip', 'barbell');
+      await q.click('button[data-act=createProgram]'); await q.waitForSelector('.exl');
+      const pm1 = await progMeta(), toastTxt = (await q.locator('.toast').allInnerTexts()).join(' | ');
+      const lockNames = pm1.lock.g.sessions.flatMap(x => x.items.map(i => i.n));
+      check('Change answers keeps the timeline: same start date, still week 3 of 6, Program #2 still next', pm1.created === pm0.created && pm1.next === pm0.next && /week 3 of 6/.test(await q.locator('.card .muted.small').first().innerText()) && /^Program #2 · next/.test(await q.locator('.dayhead p').innerText()), `${pm0.created}→${pm1.created} ${pm0.next}→${pm1.next}`);
+      check('toast: "Program updated · week 3 of 6 continues"', toastTxt.includes('Program updated · week 3 of 6 continues'), toastTxt);
+      check('the barbell just added is used at once in this cycle\'s list', lockNames.some(n => /\(Barbell\)/.test(n)) && JSON.stringify(pm1.fresh) === JSON.stringify({ cycle: 0, list: ['barbell'] }), lockNames.join(', '));
+      check('the sets per exercise stay as they were', pm1.sets === pm0.sets && pm1.perSession === pm0.perSession);
       await q.goto(URL); await q.waitForSelector('.hero');
       // Deload week: move the start date back 5 weeks.
       await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const st = r.result.transaction('meta', 'readwrite').objectStore('meta'); st.get('program').onsuccess = ev => { const v = ev.target.result.value; const d = new Date(); d.setDate(d.getDate() - 36); v.created = d.toISOString().slice(0, 10); st.put({ id: 'program', value: v }).onsuccess = res; }; }; }));

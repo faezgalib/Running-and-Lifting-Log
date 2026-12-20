@@ -170,7 +170,7 @@ export function lastSummary(exId, sessions, beforeIso) {
  * ctx: { location, sleep, start (iso), position (0-based) }
  * returns { kind: 'rec'|'last'|'none', weight, reps (lowest set), repsBySet[], sets, reasons[], base }
  */
-export function recommend(ex, ctx, { sessions, runs = [], learned = {} }) {
+export function recommend(ex, ctx, { sessions, runs = [], activities = [], learned = {} }) {
   if (ex.kind !== 'lift') {
     const last = lastSummary(ex.id, sessions, ctx.start);
     return { kind: last ? 'last' : 'none', last, reasons: [] };
@@ -277,7 +277,13 @@ export function recommend(ex, ctx, { sessions, runs = [], learned = {} }) {
       const dt = (t - parseLocal(r.date).getTime()) / 3600000;
       return dt >= 0 && dt <= 36 && (r.distKm >= 15 || r.type === 'Long' || r.type === 'Race');
     });
+    // A bike ride of 90 min or more tires the legs like a long run. Both together still give −1, not −2.
+    const ride = !long && activities.find(a => {
+      const dt = (t - parseLocal(a.date).getTime()) / 3600000;
+      return a.sport === 'bike' && dt >= 0 && dt <= 36 && (a.durSec || 0) >= 90 * 60;
+    });
     if (long) { adj -= 1; reasons.push(`Long run in the last 36 h (${long.distKm} km) → −1 rep for legs.`); }
+    else if (ride) { adj -= 1; reasons.push(`Long bike ride in the last 36 h (${Math.round(ride.durSec / 60)} min) → −1 rep for legs.`); }
   }
 
   // Tired today: don't add weight, unless the last session clearly had room (3+ reps left).

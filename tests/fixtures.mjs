@@ -36,3 +36,14 @@ export function sampleHevyCsv() {
   }
   return rows.join('\n') + '\n';
 }
+
+/** v4.4: one workout with a lift, a bike ride and a swim (Hevy format). Returns CSV text. */
+export function cardioHevyCsv() {
+  const rows = [HEADER.join(',')];
+  const start = new Date(2026, 3, 6, 17, 0), end = new Date(start.getTime() + 90 * 60000);
+  const row = (ex, i, s) => rows.push([q('Evening'), q(hevyDate(start)), q(hevyDate(end)), q(''), q(ex), '', q(''), i, q('normal'), s.w ?? '', s.r ?? '', s.km ?? '', s.sec ?? '', ''].join(','));
+  row('Bench Press (Dumbbell)', 0, { w: 20, r: 10 });
+  row('Cycling', 0, { km: 30, sec: 3600 });
+  row('Swimming', 0, { km: 1.2, sec: 1800 });
+  return rows.join('\n') + '\n';
+}

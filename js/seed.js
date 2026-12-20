@@ -22,6 +22,7 @@ const MOBILITY = {
   'Glute Bridge': { format: 'r' },
   'Wall Sit': { format: 'hold' },
   'Bird Dog': { format: 'r', perSide: true },
+  'Knee Drive (Band)': { format: 'r', perSide: true },
 };
 
 const CORE = {
@@ -93,6 +94,9 @@ export const ADDED_V30 = [
   'Triceps Extension (Dumbbell)', 'Triceps Pushdown', 'Standing Calf Raise (Dumbbell)', 'Single Leg Standing Calf Raise',
 ];
 
+// Running drill added in v4.4 (mobility, reps per side).
+export const ADDED_V44 = ['Knee Drive (Band)'];
+
 // Names the owner typed for an exercise that now exists under its standard name.
 export const ALIASES = { 'row cable': 'Seated Cable Row' };
 
@@ -154,7 +158,7 @@ export const STARTER = [...new Set([
   'Bench Press (Dumbbell)', 'Dumbbell Row', 'Romanian Deadlift (Dumbbell)', 'Bulgarian Split Squat (Dumbbell)',
   'Lying Leg Curl (Machine)', 'Squat (Machine)', 'Chest Fly (Machine)', 'Leg Press (Machine)',
   'Seated Shoulder Press (Machine)', 'Chest Press (Machine)', 'Lateral Raise (Cable)',
-  ...ADDED_V24, ...ADDED_V213, ...ADDED_V30,
+  ...ADDED_V24, ...ADDED_V213, ...ADDED_V30, ...ADDED_V44,
 ])];
 
 // Effective weight step for a recommendation (doubles when load is the total of 2 dumbbells).

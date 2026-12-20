@@ -212,15 +212,29 @@ export function recommend(ex, ctx, { sessions, runs = [], learned = {} }) {
   const down = v => (coarse ? (Math.ceil(v / step - 1e-9) - 1) * step : +(v - step).toFixed(2));
   const diff = () => `${+Math.abs(w - baseW).toFixed(2)} kg`;
   const all = v => baseBySet.map(() => v);
-  if (drops >= 3 && !bw && down(w) > 0) {
+  // Below the range = a working set at this weight under the bottom of the range. Counted from reps only (reps in the
+  // tank is optional). One session far below (3+ reps short) or two sessions in a row below → one step lighter.
+  const prev = pool[1];
+  const prevBelow = !bw && prev && (() => {
+    const ps = workingSets(prev.entry, ex).filter(s => (s.w || 0) === w);
+    return ps.length > 0 && Math.min(...ps.map(s => repsOf(s, ex))) < lo;
+  })();
+  const canDrop = !bw && down(w) > 0;
+  if (drops >= 3 && canDrop) {
     w = down(w); targets = all(lo);
     reasons.push(`Performance down 3 sessions in a row → drop ${diff()} and rebuild.`);
+  } else if (canDrop && minR <= lo - 3) {
+    w = down(w); targets = all(lo);
+    reasons.push(`${minR} reps is far below ${lo} → drop ${diff()}.`);
+  } else if (canDrop && minR < lo && prevBelow) {
+    w = down(w); targets = all(lo);
+    reasons.push(`Below ${lo} reps two sessions in a row → drop ${diff()}.`);
   } else if (drops >= 2) {
     targets = [...baseBySet];
     reasons.push('Performance down 2 sessions in a row → hold, repeat last session.');
-  } else if (lastRir === 0 && minR < lo && !bw && down(w) > 0) {
-    w = down(w); targets = all(lo);
-    reasons.push(`Last set hit failure below ${lo} reps → drop ${diff()}.`);
+  } else if (!bw && minR < lo) {
+    targets = baseBySet.map(r => (r < lo ? r + 1 : r));
+    reasons.push(`Last: ${minR} reps at ${kg(w)}, below ${lo} once → same weight, +1 rep. A second time below ${lo} → lighter.`);
   } else if (reps.every(r => r >= hi) || (lastRir >= 3 && minR >= hi - 1)) {
     const why = reps.every(r => r >= hi) ? `All sets hit ${hi} reps` : `${minR} reps with ${rirTxt}`;
     if (bw) { const inc = lastRir >= 3 ? 2 : 1; targets = baseBySet.map(r => r + inc); reasons.push(`${why} → +${inc} rep${inc > 1 ? 's' : ''}.`); }

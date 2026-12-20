@@ -1344,7 +1344,7 @@ routes.program = function program() {
   ].filter(Boolean);
   return `<header class="top"><button class="back" data-act="back" data-h="#/more" aria-label="Back">${BACK}</button><h1>Training program</h1></header>
   ${upd}
-  <section class="card"><h3 class="ph">${esc(a.split || 'Full body')} · ${a.days} × ${a.minutes} min</h3><p class="muted small" style="margin:0">${esc(a.goal)} · cycle ${g.cycle + 1}, ${weekLabel(g)}</p>
+  <section class="card"><h3 class="ph">${esc(a.split || 'Full body')} · ${a.days} × ${a.minutes} min</h3><p class="muted small" style="margin:0">${esc(a.goal)} · ${weekLabel(g)}</p>
     ${g.prio.length ? `<div class="prio"><span>Priority</span>${g.prio.map(x => `<b>${esc(x)}</b>`).join('')}</div>` : ''}</section>
   <div class="seg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">${g.sessions.length <= 3 ? 'Program ' : ''}#${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
   <div class="dayhead"><h2>${esc(day.name)}</h2><p>Program #${show + 1}${show === g.today ? ' · next' : ''} · ${day.items.length} exercises · ${g.deload ? deloadSets(g.sets) : g.sets} sets</p></div>

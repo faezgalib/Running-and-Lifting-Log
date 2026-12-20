@@ -825,13 +825,13 @@ async function browserTests() {
       const lockedCycle = await metaProg({ first: 'Push Up' });
       await q.reload(); await q.waitForSelector('.exl'); await q.click('button[data-act=progDay][data-i="0"]');
       check('the list is locked: the stored cycle list is shown, not rebuilt', lockedCycle === 0 && (await q.locator('.exl .nm').first().innerText()) === 'Push Up', await q.locator('.exl .nm').first().innerText());
-      check('header shows the cycle and the week of 6', /cycle 1, week 1 of 6/.test(await q.locator('.card .muted.small').first().innerText()), await q.locator('.card .muted.small').first().innerText());
+      check('header shows the week of 6, no cycle number', /week 1 of 6/.test(await q.locator('.card .muted.small').first().innerText()) && !/cycle/i.test(await q.locator('.card .muted.small').first().innerText()), await q.locator('.card .muted.small').first().innerText());
       await metaProg({ weeksBack: 3 }); await q.reload(); await q.waitForSelector('.exl'); await q.click('button[data-act=progDay][data-i="0"]');
       check('week 4 of the same cycle: same list (no weekly rotation)', (await q.locator('.exl .nm').first().innerText()) === 'Push Up' && /week 4 of 6/.test(await q.locator('.card .muted.small').first().innerText()));
       await metaProg({ weeksBack: 6 }); await q.goto(URL); await q.waitForSelector('.hero');
       await q.goto(URL + '#/program'); await q.waitForSelector('.exl'); await q.click('button[data-act=progDay][data-i="0"]');
       const after6 = await metaProg({});
-      check('after the deload week a new cycle builds a fresh list and locks it', after6 === 1 && (await q.locator('.exl .nm').first().innerText()) !== 'Push Up' && /cycle 2, week 1 of 6/.test(await q.locator('.card .muted.small').first().innerText()), `${after6} ${await q.locator('.exl .nm').first().innerText()}`);
+      check('after the deload week a new cycle builds a fresh list and locks it', after6 === 1 && (await q.locator('.exl .nm').first().innerText()) !== 'Push Up' && /· week 1 of 6/.test(await q.locator('.card .muted.small').first().innerText()), `${after6} ${await q.locator('.exl .nm').first().innerText()}`);
       await metaProg({ weeksBack: 0, unlock: true }); await q.reload(); await q.waitForSelector('.exl');
       await q.click('button[data-act=progDay][data-i="0"]');
       await q.goto(URL); await q.waitForSelector('.hero');

@@ -45,7 +45,14 @@ function unitTests() {
   r = recommend(bench, ctx('Offshore'), { sessions: [sess(bench, [{ w: 16, r: 9 }, { w: 16, r: 8, rir: 3 }])] });
   check('RIR 3+ → +2 reps', r.repsBySet.join() === '11,10', JSON.stringify(r.repsBySet));
   r = recommend(bench, ctx('Offshore'), { sessions: [sess(bench, [{ w: 16, r: 7 }, { w: 16, r: 6, rir: 0 }])] });
-  check('failure below range → drop weight', r.weight === 14.5, String(r.weight));
+  check('below range once (2 short) → same weight, +1 rep on the short sets', r.weight === 16 && r.repsBySet.join() === '8,7' && r.reasons.some(x => /below 8 once/.test(x)), `${r.weight} ${r.repsBySet}`);
+  const sessAt = (e, sets, day) => ({ ...sess(e, sets), start: `2026-11-${day}T06:40` });
+  r = recommend(bench, ctx('Offshore'), { sessions: [sessAt(bench, [{ w: 16, r: 8 }, { w: 16, r: 7 }], 12), sessAt(bench, [{ w: 16, r: 7 }, { w: 16, r: 6 }], 15)] });
+  check('below range two sessions in a row → one step lighter (no reps-in-tank needed)', r.weight === 14.5 && r.reasons.some(x => /two sessions in a row/.test(x)), `${r.weight} ${r.reasons}`);
+  r = recommend(bench, ctx('Offshore'), { sessions: [sess(bench, [{ w: 16, r: 6 }, { w: 16, r: 5 }])] });
+  check('far below range (3+ reps short) → lighter after one session, reps-in-tank empty', r.weight === 14.5 && r.reasons.some(x => /far below/.test(x)), `${r.weight} ${r.reasons}`);
+  r = recommend(bench, ctx('Offshore'), { sessions: [sessAt(bench, [{ w: 16, r: 7 }, { w: 16, r: 7 }], 12), sessAt(bench, [{ w: 16, r: 9 }, { w: 16, r: 8 }], 15)] });
+  check('back inside the range after a miss → no drop', r.weight === 16, String(r.weight));
   const gob = ex('Goblet Squat');
   r = recommend(gob, ctx('Offshore'), { sessions: [sess(gob, [{ w: 20, r: 11 }, { w: 20, r: 11, rir: 3 }])] });
   check('goblet squat is per dumbbell, RIR 3+ near top → +1.5 kg', gob.load === 'single' && r.weight === 21.5, `${gob.load} ${r.weight}`);
@@ -76,7 +83,7 @@ function unitTests() {
   const smith = { ...ex('Bench Press (Smith Machine)'), id: 'smith' };
   r = recommend(smith, ctx('Gym'), { sessions: [sess(smith, [{ w: 10, r: 12 }, { w: 10, r: 12, rir: 2 }], 'Gym')] });
   check('Smith 10 kg plates, all 12 reps → 20 kg', r.weight === 20, String(r.weight));
-  r = recommend(rowC, ctx('Home', 4), { sessions: [sess(rowC, [{ w: 40, r: 5 }, { w: 40, r: 4, rir: 1 }], 'Home', 7)] });
+  r = recommend(rowC, ctx('Home', 4, 3), { sessions: [sess(rowC, [{ w: 40, r: 6 }, { w: 40, r: 6, rir: 1 }], 'Home', 7)] });
   check('big step + low sleep (reps far below range) → fewer reps, weight stays 40', r.weight === 40 && r.reasons.some(x => /Big weight step/.test(x)), `${r.weight} ${r.repsBySet}`);
   r = recommend(bench, ctx('Offshore'), { sessions: [sess(bench, [{ w: 16, r: 12 }, { w: 16, r: 12, rir: 2 }])] });
   check('dumbbell still +1.5 kg (16 → 17.5)', r.weight === 17.5, String(r.weight));
@@ -291,6 +298,22 @@ function unitTests() {
     check('chest is still the most trained big muscle', PG.BIG.every(m => m === 'chest' || cnt([m]) <= cnt(['chest'])), list);
     check('biceps and triceps still trained directly', cnt(['biceps']) >= 2 && cnt(['triceps']) >= 2, list);
     check('no note: everything fits', !g.notes.some(n => /^(Back: no room|Lats: one session)/.test(n)), g.notes.join(' / '));
+  }
+
+  section('Training program: the list is locked for a cycle');
+  {
+    const GYM = ['dumbbell', 'barbell', 'machine', 'cable', 'smith', 'bodyweight', 'bar'];
+    const a = { days: 3, minutes: 60, prio: ['Back', 'Shoulders'], equip: GYM };
+    const g = PG.generate(a, { sets: 2 }), names = s => s.items.map(x => x.n);
+    check('a cycle is 6 weeks; the deload week ends it', PG.CYCLE_WEEKS === 6 && PG.cycleOf(5) === 0 && PG.cycleOf(6) === 1 && PG.isDeloadWeek(5));
+    const down = PG.paceLock(g, PG.generate(a, { sets: 2, perSession: 6 }));
+    check('one exercise fewer: only the end of each session goes, the rest keeps its order', down.S === 6 && down.sessions.every((s, i) => s.items.length === 6 && names(s).join() === names(g.sessions[i]).filter(n => names(s).includes(n)).join() && names(s).every(n => names(g.sessions[i]).includes(n))), down.sessions.map(s => names(s).join(', ')).join(' | '));
+    check('one fewer never removes the only biceps or triceps exercise of the week', ['biceps', 'triceps'].every(m => down.sessions.some(s => s.items.some(x => x.m === m))));
+    const up = PG.paceLock(g, PG.generate(a, { sets: 2, perSession: 8 }));
+    check('one exercise more: every exercise stays, one is added per session', up.S === 8 && up.sessions.every((s, i) => s.items.length === 8 && names(g.sessions[i]).every(n => names(s).includes(n))), up.sessions.map(s => names(s).join(', ')).join(' | '));
+    const rdl = 'Romanian Deadlift (Dumbbell)', r = PG.replaceInLock(g, { ...a, avoid: [rdl] }, rdl);
+    const i = g.sessions.findIndex(s => names(s).includes(rdl));
+    check('replace: only that exercise changes, same place, same muscle', !r.gone && r.g.sessions.every((s, k) => s.items.every((x, j) => (k === i && g.sessions[k].items[j].n === rdl ? x.m === 'hams' && x.n !== rdl : x.n === g.sessions[k].items[j].n))), names(r.g.sessions[i]).join(', '));
   }
 
   section('Training program: adapts to the trend');
@@ -797,6 +820,19 @@ async function browserTests() {
       await q.click(`button[data-act=pfUnavoid][data-v="${rdl}"]`);
       await q.click('button[data-act=createProgram]'); await q.waitForSelector('.exl');
       check('× brings it back', (await allRows()).some(t => t.includes(rdl)));
+      // The list is locked for the cycle: a different list stored for this cycle stays (as after a rule update).
+      const metaProg = fn => q.evaluate(fn => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const st = r.result.transaction('meta', 'readwrite').objectStore('meta'); st.get('program').onsuccess = ev => { const v = ev.target.result.value; const d = new Date(); if (fn.weeksBack != null) { d.setDate(d.getDate() - 7 * fn.weeksBack); v.created = d.toISOString().slice(0, 10); } if (fn.first) v.lock.g.sessions[0].items[0].n = fn.first; if (fn.unlock) delete v.lock; st.put({ id: 'program', value: v }).onsuccess = () => res(v.lock?.cycle); }; }; }), fn);
+      const lockedCycle = await metaProg({ first: 'Push Up' });
+      await q.reload(); await q.waitForSelector('.exl'); await q.click('button[data-act=progDay][data-i="0"]');
+      check('the list is locked: the stored cycle list is shown, not rebuilt', lockedCycle === 0 && (await q.locator('.exl .nm').first().innerText()) === 'Push Up', await q.locator('.exl .nm').first().innerText());
+      check('header shows the cycle and the week of 6', /cycle 1, week 1 of 6/.test(await q.locator('.card .muted.small').first().innerText()), await q.locator('.card .muted.small').first().innerText());
+      await metaProg({ weeksBack: 3 }); await q.reload(); await q.waitForSelector('.exl'); await q.click('button[data-act=progDay][data-i="0"]');
+      check('week 4 of the same cycle: same list (no weekly rotation)', (await q.locator('.exl .nm').first().innerText()) === 'Push Up' && /week 4 of 6/.test(await q.locator('.card .muted.small').first().innerText()));
+      await metaProg({ weeksBack: 6 }); await q.goto(URL); await q.waitForSelector('.hero');
+      await q.goto(URL + '#/program'); await q.waitForSelector('.exl'); await q.click('button[data-act=progDay][data-i="0"]');
+      const after6 = await metaProg({});
+      check('after the deload week a new cycle builds a fresh list and locks it', after6 === 1 && (await q.locator('.exl .nm').first().innerText()) !== 'Push Up' && /cycle 2, week 1 of 6/.test(await q.locator('.card .muted.small').first().innerText()), `${after6} ${await q.locator('.exl .nm').first().innerText()}`);
+      await metaProg({ weeksBack: 0, unlock: true }); await q.reload(); await q.waitForSelector('.exl');
       await q.click('button[data-act=progDay][data-i="0"]');
       await q.goto(URL); await q.waitForSelector('.hero');
       check('Home shows nothing of the program ("Start a session")', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');

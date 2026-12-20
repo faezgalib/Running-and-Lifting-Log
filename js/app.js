@@ -12,7 +12,7 @@ import { searchExercises } from './search.js';
 import { overview, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
 import {
   generate as genProgram, PRIORITIES, EQUIPMENT, MACHINES, SPLIT_OPTIONS, defaultSplit, SLOTS_BY_SETS, NAME as MUSCLE_LABEL,
-  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts,
+  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock,
 } from './program.js';
 
 // ---------- state ----------
@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v4.2';
+const APP_VERSION = 'v4.3';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -1190,18 +1190,29 @@ routes.more.after = () => {
 };
 
 // ---------- TRAINING PROGRAM ----------
-// Optional. Built from 7 answers by js/program.js; lives in meta (so it is in every backup). Adapts once a week at most.
+// Optional. Built from 7 answers by js/program.js; lives in meta (so it is in every backup). The exercise list is locked
+// for a 6-week cycle (p.lock) so each exercise keeps its progress history; it is rebuilt only for a new cycle or by Change answers.
 const byExName = n => S.exercises.find(e => e.name.toLowerCase() === n.toLowerCase());
 const progState = () => S.meta.program || null;
 const sortByStart = arr => [...arr].sort((a, b) => (a.start < b.start ? -1 : 1));
 const liftSets = e => { const ex = exById(e.exId); return ex && ex.kind === 'lift' ? workingSets(e, ex).length : 0; };
+const cycleNow = p => cycleOf(programWeek(p.created, nowIso()));
+const buildFor = (p, cycle) => genProgram(p.answers, { sets: p.sets, perSession: p.perSession, week: cycle });
 function programNow(p = progState()) {
   if (!p) return null;
-  const week = programWeek(p.created, nowIso());
-  const g = genProgram(p.answers, { sets: p.sets, perSession: p.perSession, week });
-  if (g.fail) return null;
-  return { ...g, p, week, deload: isDeloadWeek(week), today: (p.next || 0) % g.sessions.length };
+  const week = programWeek(p.created, nowIso()), cycle = cycleOf(week);
+  const g = p.lock && p.lock.cycle === cycle ? p.lock.g : buildFor(p, cycle);
+  if (!g || g.fail) return null;
+  return { ...g, p, week, cycle, deload: isDeloadWeek(week), today: (p.next || 0) % g.sessions.length };
 }
+// The program with its list locked for the current cycle (built once at the start of a cycle, then kept).
+function lockFor(p) {
+  const cycle = cycleNow(p);
+  if (p.lock && p.lock.cycle === cycle) return p;
+  const g = buildFor(p, cycle);
+  return g.fail ? p : { ...p, lock: { cycle, g } };
+}
+const weekLabel = g => `week ${(g.week % CYCLE_WEEKS) + 1} of ${CYCLE_WEEKS}${g.deload ? ' · deload' : ''}`;
 // Program days are numbered "Program #1, #2…" (not "Day", which read like a calendar day). Home shows nothing of the program.
 const dayLabel = (g, i) => `Program #${i + 1} · ${g.sessions[i].name}`;
 function fillDraftDay(g, i) {
@@ -1217,7 +1228,7 @@ function planProgramHtml() {
   }
   const dp = draft.program;
   const title = dp && !dp.free ? dayLabel(g, dp.day) : 'Free session';
-  const sub = dp && !dp.free ? `${g.p.answers.split || 'Full body'} · week ${g.week + 1}${g.deload ? ' · deload' : ''}` : 'The program waits for your next session';
+  const sub = dp && !dp.free ? `${g.p.answers.split || 'Full body'} · ${weekLabel(g)}` : 'The program waits for your next session';
   return `<button class="card progline" data-act="openDaySheet"><span class="ico">${icon('cal', 20)}</span><div><b>${esc(title)}</b><span>${esc(sub)}</span></div><span class="go">${CHEV}</span></button>
     ${dp && !dp.free && g.deload ? '<p class="deloadnote"><b>Deload week.</b> Half the sets, same weights, stop 3–4 reps before failure. Lighter on purpose — it helps you come back stronger.</p>' : ''}`;
 }
@@ -1235,23 +1246,32 @@ function daySheetHtml() {
     <div class="sheetbody">${rows}<button class="pick ${draft.program?.free ? 'on' : ''}" data-act="pickDay" data-i="free"><span>Free session</span><span class="muted small">Choose your own exercises · the program waits</span></button></div></div></div>`;
 }
 
-// Once a week at most: exercises per session from the trend of planned vs done, and the sets habit from the logs.
+// On start: lock the list for the current cycle; once a week at most, exercises per session from the trend of planned vs done
+// (only the end of each session changes); the sets habit is read again only when a new cycle starts.
 async function adaptProgram() {
   const p = progState();
   if (!p) return;
+  const newCycle = !p.lock || p.lock.cycle !== cycleNow(p);
   const today = isoDate(new Date());
   const done = sortByStart(doneSessions());
   const prog = done.filter(s => s.program && !s.program.free && !s.program.deload);
   const did = s => s.program.planned.filter(id => s.entries.some(e => e.exId === id && countedSets(e, exById(e.exId) || {}) > 0));
   const trend = prog.map(s => ({ start: s.start, end: s.end, planned: s.program.planned.length, done: did(s).length }));
-  const np = { ...p, changes: [...(p.changes || [])] };
-  const r = adaptPace({ perSession: p.perSession, minutes: p.answers.minutes, days: p.answers.days, lastChange: p.lastChange }, trend, today);
-  if (r.change) { np.changes.push({ date: today, kind: 'pace', ...r.change }); np.perSession = r.perSession; np.lastChange = today; }
+  let np = { ...p, changes: [...(p.changes || [])] };
   const lifts = done.filter(s => s.entries.some(e => liftSets(e) > 0));
   const habit = setsHabit(lifts, liftSets);
-  if (lifts.length >= 4 && habit !== p.sets && (!p.lastSets || daysBetween(p.lastSets, today) >= 14)) {
-    np.changes.push({ date: today, kind: 'sets', from: p.sets, to: habit, text: `${habit} sets per exercise, like you usually do.` });
+  if (newCycle && p.lock && lifts.length >= 4 && habit !== p.sets) {
+    np.changes.push({ date: today, kind: 'sets', from: p.sets, to: habit, text: `${habit} sets per exercise this cycle, like you usually do.` });
     np.sets = habit; np.lastSets = today;
+  }
+  np = lockFor(np);
+  const r = adaptPace({ perSession: p.perSession, minutes: p.answers.minutes, days: p.answers.days, lastChange: p.lastChange }, trend, today);
+  if (r.change && np.lock) {
+    const next = buildFor({ ...np, perSession: r.perSession }, np.lock.cycle);
+    if (!next.fail) {
+      np.changes.push({ date: today, kind: 'pace', ...r.change, cycle: np.lock.cycle, before: np.lock.g });
+      np = { ...np, perSession: r.perSession, lastChange: today, lock: { ...np.lock, g: paceLock(np.lock.g, next) } };
+    }
   }
   const nameOf = id => exById(id)?.name;
   const skipped = skippedTwice(prog.map(s => ({ plannedNames: s.program.planned.map(nameOf), doneNames: did(s).map(nameOf) })))
@@ -1324,7 +1344,7 @@ routes.program = function program() {
   ].filter(Boolean);
   return `<header class="top"><button class="back" data-act="back" data-h="#/more" aria-label="Back">${BACK}</button><h1>Training program</h1></header>
   ${upd}
-  <section class="card"><h3 class="ph">${esc(a.split || 'Full body')} · ${a.days} × ${a.minutes} min</h3><p class="muted small" style="margin:0">${esc(a.goal)} · week ${g.week + 1}${g.deload ? ' · deload week' : ''}</p>
+  <section class="card"><h3 class="ph">${esc(a.split || 'Full body')} · ${a.days} × ${a.minutes} min</h3><p class="muted small" style="margin:0">${esc(a.goal)} · cycle ${g.cycle + 1}, ${weekLabel(g)}</p>
     ${g.prio.length ? `<div class="prio"><span>Priority</span>${g.prio.map(x => `<b>${esc(x)}</b>`).join('')}</div>` : ''}</section>
   <div class="seg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">${g.sessions.length <= 3 ? 'Program ' : ''}#${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
   <div class="dayhead"><h2>${esc(day.name)}</h2><p>Program #${show + 1}${show === g.today ? ' · next' : ''} · ${day.items.length} exercises · ${g.deload ? deloadSets(g.sets) : g.sets} sets</p></div>
@@ -1354,12 +1374,13 @@ function lightReps(p) {
 // Leave one exercise out of the program; the next option for that muscle takes its place. Undone in Change answers.
 function replaceInProgram(n) {
   const p = progState();
-  const np = { ...p, answers: { ...p.answers, avoid: [...new Set([...(p.answers.avoid || []), n])] }, suggest: p.suggest === n ? null : p.suggest };
-  const g = programNow(np);
-  if (!g) { tell(`No program fits without ${n}. Change your answers to make room.`, 'Not replaced'); return; }
-  const m = programNow(p)?.sessions.flatMap(s => s.items).find(x => x.n === n)?.m;
-  const gone = m && !g.sessions.some(s => s.items.some(x => x.m === m));
-  setMeta('program', lightReps(np));
+  const answers = { ...p.answers, avoid: [...new Set([...(p.answers.avoid || []), n])] };
+  const locked = lockFor(p);
+  if (!locked.lock) return;
+  const m = locked.lock.g.sessions.flatMap(s => s.items).find(x => x.n === n)?.m;
+  const r = replaceInLock(locked.lock.g, answers, n);
+  const gone = r.gone && m && !r.g.sessions.some(s => s.items.some(x => x.m === m));
+  setMeta('program', lightReps({ ...locked, answers, suggest: p.suggest === n ? null : p.suggest, lock: { ...locked.lock, g: r.g } }));
   if (draft?.program && !draft.program.free && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan uses the new list
   toast(gone ? `${MUSCLE_LABEL[m]}: no other option, left out` : 'Replaced from the next session');
   rerender();
@@ -1590,7 +1611,7 @@ const actions = {
       const g = genProgram(p.answers, { sets, perSession: p.perSession });
       for (const n of g.fail ? [] : strengthLifts(g)) { const ex = byExName(n); if (ex) { p.prevReps[ex.id] = [ex.repMin, ex.repMax]; ex.repMin = 3; ex.repMax = 6; save('exercises', ex); } }
     }
-    setMeta('program', lightReps(p));
+    setMeta('program', lightReps(lockFor(p)));
     if (draft && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan starts from the new program
     ui.progForm = null; ui.progMachines = false; ui.progDay = null;
     toast(old ? 'Program updated' : 'Program created');
@@ -1607,8 +1628,11 @@ const actions = {
   progUndo: el => {
     const p = progState(), c = p.changes[+el.dataset.i];
     const np = { ...p, changes: p.changes.map((x, i) => (i === +el.dataset.i ? { ...x, undone: true } : x)) };
-    if (c.kind === 'pace') np.perSession = c.from; else np.sets = c.from;
-    setMeta('program', lightReps(np)); toast('Undone'); rerender();
+    if (c.kind === 'pace') {
+      np.perSession = c.from;
+      if (c.before && np.lock?.cycle === c.cycle) np.lock = { ...np.lock, g: c.before };
+    } else { np.sets = c.from; delete np.lock; }
+    setMeta('program', lightReps(lockFor(np))); toast('Undone'); rerender();
   },
   progReplace: () => { const p = progState(); replaceInProgram(p.suggest); },
   progReplaceEx: async el => {

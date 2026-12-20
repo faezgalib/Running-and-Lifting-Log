@@ -75,9 +75,17 @@ export const EASY = {
 
 const baseName = n => n.replace(/\s*\(.*\)$/, '');
 
+// Which exercises the answers allow: equipment (bodyweight always), machines the gym has, not replaced, not a go-easy movement.
+function okFor(a) {
+  const have = new Set([...(a.equip || []), 'bodyweight']);
+  const noMach = new Set((a.noMachines || []).flatMap(l => (MACHINES.find(([k]) => k === l) || [, []])[1]));
+  const avoid = new Set(a.avoid || []);
+  return n => have.has(equipOf(n)) && !noMach.has(n) && !avoid.has(n) && !(a.easy || []).some(k => EASY[k].test(n));
+}
+
 /**
  * answers: { goal, exp, days, split, minutes, prio: [], equip: [], noMachines: [labels], cardio, easy: [], avoid: [names] }
- * opts: { sets (2|3), perSession (learned exercises per session), week (program week, for the big-muscle rotation) }
+ * opts: { sets (2|3), perSession (learned exercises per session), week (cycle number, for the big-muscle rotation) }
  * Returns { S, W, sets, sessions: [{ name, items: [{ m, n }] }], vol, notes, prioM }, or { fail }.
  */
 export function generate(answers, opts = {}) {
@@ -115,10 +123,7 @@ function balanced(a, opts) {
 function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
   const days = a.days, split = a.split || 'Full body', exp = a.exp || 'Over 3 years';
   const S = perSession || SLOTS_BY_SETS[sets][a.minutes], W = days * S;
-  const have = new Set([...(a.equip || []), 'bodyweight']);
-  const noMach = new Set((a.noMachines || []).flatMap(l => (MACHINES.find(([k]) => k === l) || [, []])[1]));
-  const avoid = new Set(a.avoid || []);
-  const ok = n => have.has(equipOf(n)) && !noMach.has(n) && !avoid.has(n) && !(a.easy || []).some(k => EASY[k].test(n));
+  const ok = okFor(a);
   const cands = m => NEED[m].filter(ok);
   const notes = [];
   let prio = (a.prio || []).slice(0, 2);
@@ -215,10 +220,9 @@ function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
     for (const m of prioM) if ((vol[m] || 0) <= (b.vol?.[m] || 0)) notes.push(`${NAME[m]}: no room for extra sets${split === 'Full body' ? '' : ' in this split'}.`);
   }
   // Order: priority compounds → compounds → priority isolation → isolation → core and calves. Name each day.
-  const rank = x => (isIsolation(x.n) ? 2 : 0) - (prioM.includes(x.m) ? 1 : 0) + (x.m === 'abs' || x.m === 'calves' ? 3 : 0);
   const usedNames = new Set();
   for (const s of sessions) {
-    s.items.sort((x, y) => rank(x) - rank(y));
+    sortItems(s.items, prioM);
     const main = [...new Set(s.items.filter(x => x.m !== 'abs' && x.m !== 'calves').map(x => SHOW[x.m]))];
     const groups = main.length ? main : [...new Set(s.items.map(x => SHOW[x.m]))];
     let pair = groups.slice(0, 2);
@@ -226,6 +230,63 @@ function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
     s.name = pair.join(' & '); usedNames.add(s.name);
   }
   return { S, W, sets, sessions, vol, notes, prioM, prio };
+}
+
+const rankOf = (x, prioM) => (isIsolation(x.n) ? 2 : 0) - (prioM.includes(x.m) ? 1 : 0) + (x.m === 'abs' || x.m === 'calves' ? 3 : 0);
+const sortItems = (items, prioM) => items.sort((x, y) => rankOf(x, prioM) - rankOf(y, prioM)); // stable: equal ranks keep their order
+
+// ---------- cycles: the exercise list is locked for a cycle ----------
+// A cycle is 6 weeks: 5 training weeks and the deload week. The list is built at the start of a cycle (or by Change answers)
+// and then kept, so every exercise keeps its own progress history. Rule updates take effect from the next cycle.
+export const CYCLE_WEEKS = 6;
+export const cycleOf = week => Math.floor(week / CYCLE_WEEKS);
+const copy = g => JSON.parse(JSON.stringify(g));
+
+// Exercises per session changed by the weekly trend: only the end of each session changes, the rest of the list stays.
+// next = the program built with the new number of exercises (same answers, same cycle), used to choose what to add.
+export function paceLock(g, next) {
+  const out = copy(g);
+  const weekCount = m => out.sessions.reduce((t, s) => t + s.items.filter(x => x.m === m).length, 0);
+  out.sessions.forEach((s, i) => {
+    while (s.items.length > next.S) {
+      // Drop from the end; keep biceps and triceps when it is their only exercise of the week.
+      let j = s.items.length - 1;
+      while (j > 0 && ['biceps', 'triceps'].includes(s.items[j].m) && weekCount(s.items[j].m) <= 1) j--;
+      s.items.splice(j, 1);
+    }
+    if (s.items.length < next.S) {
+      const names = new Set(s.items.map(x => x.n)), bases = new Set(s.items.map(x => baseName(x.n)));
+      // From the same day of the new build first, then from its other days (what fits this day's type).
+      const fitsDay = x => !names.has(x.n) && !bases.has(baseName(x.n)) && DAYTYPE[s.type || 'F'].includes(x.m) && !(SMALL.includes(x.m) && s.items.some(y => y.m === x.m) && !(out.prioM || []).includes(x.m));
+      const pool = [...(next.sessions[i]?.items || []), ...next.sessions.flatMap((t, k) => (k === i ? [] : t.items))];
+      const add = pool.filter(fitsDay).sort((x, y) => weekCount(x.m) - weekCount(y.m));
+      for (const x of add) {
+        if (s.items.length >= next.S) break;
+        if (s.items.some(y => y.n === x.n || baseName(y.n) === baseName(x.n))) continue;
+        s.items.push({ ...x });
+      }
+      sortItems(s.items, out.prioM || []);
+    }
+  });
+  out.S = next.S; out.W = out.sessions.length * next.S;
+  return out;
+}
+
+// One exercise replaced (or no longer allowed): the next allowed option for the same muscle takes its place in every
+// session that had it; the rest of the list stays. Returns { g, gone } (gone = no option left, the item is removed).
+export function replaceInLock(g, answers, name) {
+  const out = copy(g), ok = okFor(answers);
+  let gone = false;
+  for (const s of out.sessions) {
+    const i = s.items.findIndex(x => x.n === name);
+    if (i < 0) continue;
+    const { m } = s.items[i];
+    const names = new Set(s.items.map(x => x.n)), bases = new Set(s.items.filter((_, j) => j !== i).map(x => baseName(x.n)));
+    const opts = NEED[m].filter(n => ok(n) && !names.has(n) && !bases.has(baseName(n)));
+    const n = opts.find(o => isIsolation(o) === isIsolation(name)) || opts[0];
+    if (n) s.items[i] = { m, n }; else { s.items.splice(i, 1); gone = true; }
+  }
+  return { g: out, gone };
 }
 
 // Get stronger: the first two compound lifts of the program (heaviest movement patterns) use 3–6 reps.

@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v4.4';
+const APP_VERSION = 'v4.5';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -1313,7 +1313,7 @@ const weekLabel = g => `week ${(g.week % CYCLE_WEEKS) + 1} of ${CYCLE_WEEKS}${g.
 const dayLabel = (g, i) => `Program #${i + 1} · ${g.sessions[i].name}`;
 function fillDraftDay(g, i) {
   draft.exIds = g.sessions[i].items.map(x => byExName(x.n)).filter(Boolean).map(e => e.id);
-  draft.program = { day: i, deload: g.deload };
+  draft.program = { day: i, deload: g.deload, dayIds: [...draft.exIds] }; // the day's own list, before any edits
 }
 
 function planProgramHtml() {
@@ -1326,6 +1326,7 @@ function planProgramHtml() {
   const title = dp && !dp.free ? dayLabel(g, dp.day) : 'Free session';
   const sub = dp && !dp.free ? `${g.p.answers.split || 'Full body'} · ${weekLabel(g)}` : 'The program waits for your next session';
   return `<button class="card progline" data-act="openDaySheet"><span class="ico">${icon('cal', 20)}</span><div><b>${esc(title)}</b><span>${esc(sub)}</span></div><span class="go">${CHEV}</span></button>
+    <div class="freelink">${dp && !dp.free ? '<button class="link" data-act="pickDay" data-i="free">Free session instead</button>' : `<button class="link" data-act="pickDay" data-i="${g.today}">Back to Program #${g.today + 1}</button>`}</div>
     ${dp && !dp.free && g.deload ? '<p class="deloadnote"><b>Deload week.</b> Half the sets, same weights, stop 3–4 reps before failure. Lighter on purpose — it helps you come back stronger.</p>' : ''}`;
 }
 function daySheetHtml() {
@@ -1831,10 +1832,18 @@ const actions = {
     s.status = 'done'; s.end = nowIso();
     s.entries.forEach(e => { if (e.rest == null) e.rest = DEFAULT_REST; });
     save('sessions', s);
-    if (s.program && !s.program.free && progState()) { setMeta('program', { ...progState(), next: s.program.day + 1 }); adaptProgram(); }
+    // A program day counts as done when at least half of that day's exercises have logged sets (1–2 changed or left out
+    // is fine). Otherwise (e.g. a mobility session after removing the day's exercises) it is a free session: the program waits.
+    let msg = 'Session saved';
+    if (s.program && !s.program.free && progState()) {
+      const day = s.program.dayIds || s.program.planned;
+      const done = day.filter(id => s.entries.some(e => e.exId === id && countedSets(e, exById(id) || {}) > 0)).length;
+      if (day.length && done >= Math.ceil(day.length / 2)) { setMeta('program', { ...progState(), next: s.program.day + 1 }); adaptProgram(); }
+      else { s.program = { ...s.program, free: true }; save('sessions', s); msg = `Session saved · Program #${(programNow()?.today ?? s.program.day) + 1} is still next`; }
+    }
     ui.justFinished = s.id;
     goReplace(`#/session/${s.id}`);
-    toast('Session saved');
+    toast(msg);
   },
   saveEdit: el => {
     const s = S.sessions.find(x => x.id === el.dataset.id);

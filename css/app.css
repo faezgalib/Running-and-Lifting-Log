@@ -583,3 +583,6 @@ details.why { padding: 16px; background: var(--surface); }
 
 /* v4.4: Run · Bike · Swim on a new log entry */
 .sportseg { margin: 0 0 12px; }
+
+/* v4.5: "Free session instead" under the program card on Plan */
+.freelink { margin: -4px 0 12px; text-align: right; }

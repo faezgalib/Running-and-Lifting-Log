@@ -981,17 +981,35 @@ async function browserTests() {
       await q.click('button[data-act=newPlan]');
       check('Plan is filled with today\'s 7 exercises', (await q.locator('.progline b').innerText()) === 'Program #1 · Back & Quads' && await q.locator('.card.ex').count() === 7);
       await q.click('[data-act=openDaySheet]');
-      await q.click('button[data-act=pickDay][data-i="free"]');
+      await q.click('button.pick[data-act=pickDay][data-i="free"]');
       check('Free session: empty plan, the program waits', (await q.locator('.progline b').innerText()) === 'Free session' && await q.locator('.card.ex').count() === 0);
-      await q.click('[data-act=openDaySheet]'); await q.click('button[data-act=pickDay][data-i="0"]');
+      await q.click('[data-act=openDaySheet]'); await q.click('button.pick[data-act=pickDay][data-i="0"]');
       check('pick Program #1 again', await q.locator('.card.ex').count() === 7);
+      // v4.5: "Free session instead" right on Plan, and back again.
+      await q.click('.freelink button');
+      check('Plan: "Free session instead" empties the list; the program waits', (await q.locator('.progline b').innerText()) === 'Free session' && await q.locator('.card.ex').count() === 0 && (await q.locator('.freelink').innerText()) === 'Back to Program #1');
+      await q.click('.freelink button');
+      check('Plan: "Back to Program #1" fills the 7 exercises again', (await q.locator('.progline b').innerText()) === 'Program #1 · Back & Quads' && await q.locator('.card.ex').count() === 7 && (await q.locator('.freelink').innerText()) === 'Free session instead');
+      // Log sets on the first k exercises of the session, then Finish.
+      const logFirst = async k => { for (let i = 0; i < k; i++) { const ex = q.locator('.ex').nth(i); const ins = ex.locator('.setrow').nth(0).locator('input'); for (let j = 0; j < await ins.count(); j++) await ins.nth(j).fill('10'); await ex.locator('button.done').nth(0).click(); await q.waitForTimeout(150); } };
+      const sessProg = () => q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('sessions').objectStore('sessions').getAll().onsuccess = ev => res(ev.target.result.filter(s => s.status === 'done').sort((a, b) => (a.end < b.end ? 1 : -1))[0]?.program); }; }));
+      // Not the program day: 3 of the 7 exercises done (the day's exercises were mostly removed) → the program waits.
+      await q.click('button.rm, button[data-act=rmPlan]'); // one removed on Plan before Start
       await q.click('button.chip:has-text("Gym")'); await q.click('button:has-text("Start")');
-      const first = q.locator('.ex').nth(0);
-      const ins = first.locator('.setrow').nth(0).locator('input');
-      await ins.nth(0).fill('40'); await ins.nth(1).fill('10'); await first.locator('button.done').nth(0).click();
+      await logFirst(3);
       await q.click('button:has-text("Finish")'); await q.waitForSelector('.ack');
-      const sp = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('sessions').objectStore('sessions').getAll().onsuccess = ev => res(ev.target.result.find(s => s.status === 'done')?.program); }; }));
-      check('session keeps the program day and what was planned', sp && sp.day === 0 && sp.planned.length === 7, JSON.stringify(sp));
+      const sp0 = await sessProg(), t0 = (await q.locator('.toast').allInnerTexts()).join(' | ');
+      check('3 of 7 done → not Program #1: saved as a free session, "Program #1 is still next"', sp0 && sp0.free === true && sp0.dayIds.length === 7 && sp0.planned.length === 6 && t0.includes('Session saved · Program #1 is still next'), JSON.stringify(sp0) + ' ' + t0);
+      await q.goto(URL + '#/program'); await q.waitForSelector('.exl');
+      check('after that session: Program #1 is still next', /^Program #1 · next/.test(await q.locator('.dayhead p').innerText()), await q.locator('.dayhead p').innerText());
+      // The program day: 4 of 7 done (half, rounded up) → it counts, 1–3 changed or left out is fine.
+      await q.goto(URL); await q.waitForSelector('.hero'); await q.click('button[data-act=newPlan]');
+      check('Lift shows Program #1 again', (await q.locator('.progline b').innerText()) === 'Program #1 · Back & Quads' && await q.locator('.card.ex').count() === 7);
+      await q.click('button.chip:has-text("Gym")'); await q.click('button:has-text("Start")');
+      await logFirst(4);
+      await q.click('button:has-text("Finish")'); await q.waitForSelector('.ack');
+      const sp = await sessProg();
+      check('4 of 7 done → Program #1 done; the session keeps the day and what was planned', sp && sp.day === 0 && !sp.free && sp.planned.length === 7, JSON.stringify(sp));
       await q.goto(URL); await q.waitForSelector('.hero');
       check('after Finish: Home still says only "Start a session"', (await q.locator('[data-act=newPlan] .s').innerText()) === 'Start a session');
       await q.goto(URL + '#/program'); await q.waitForSelector('.exl');

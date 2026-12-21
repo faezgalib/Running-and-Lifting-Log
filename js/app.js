@@ -3,7 +3,7 @@ import {
   uid, esc, isoDate, isoDateTime, parseLocal, fmtDate, fmtShort, fmtTime, fmtDur, parseDur, parseRest, fmtPace,
   num, fmtKg, e1rm, daysBetween, downloadFile, toCSV,
 } from './util.js';
-import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ADDED_V30, ALIASES } from './seed.js';
+import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44, ALIASES } from './seed.js';
 import { recommend, learnFactors, repsOf, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, bestBefore, pbSets, runVerdict, targetHits } from './recommend.js';
 import { convertHevy } from './hevy.js';
 import { lineChart, barChart, legend, LOC_COLORS, chartTap } from './charts.js';
@@ -12,19 +12,24 @@ import { searchExercises } from './search.js';
 import { overview, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
 import {
   generate as genProgram, PRIORITIES, EQUIPMENT, MACHINES, SPLIT_OPTIONS, defaultSplit, SLOTS_BY_SETS, NAME as MUSCLE_LABEL,
-  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock,
+  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock, MULTI_PRESS,
 } from './program.js';
 
 // ---------- state ----------
-const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], meta: {} };
+const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], meta: {}, activities: [] };
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v4.3';
+const APP_VERSION = 'v4.4';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
 const RUN_TYPES = ['Easy', 'Tempo', 'Interval', 'Long', 'Race', 'Treadmill'];
+// Bike and swim: log only (no records, charts or races). Kept in their own store so running km and pace never mix with them.
+const SPORTS = {
+  bike: { noun: 'bike ride', settings: ['Indoor', 'Outdoor'], unit: 'km', rateLbl: 'avg km/h' },
+  swim: { noun: 'swim', settings: ['Pool', 'Open water'], unit: 'm', rateLbl: 'pace /100 m' },
+};
 const $app = () => document.getElementById('app');
 const exById = id => S.exercises.find(e => e.id === id);
 const nowIso = () => isoDateTime(new Date());
@@ -53,6 +58,13 @@ async function migrate() {
     const g = S.exercises.find(e => e.name === 'Goblet Squat');
     if (g && g.load !== 'single') { g.load = 'single'; await db.put('exercises', g); }
   });
+  await run('multi-press-off', async () => {
+    // v4.4 adds "Multi press" to Which machines?. A program that unticked Chest press or Shoulder press keeps it that way.
+    const p = S.meta.program, off = p?.answers?.noMachines;
+    if (off && (off.includes('Chest press') || off.includes('Shoulder press')) && !off.includes(MULTI_PRESS)) {
+      await setMeta('program', { ...p, answers: { ...p.answers, noMachines: [...off, MULTI_PRESS] } });
+    }
+  });
   await db.setMeta('migrations', done); S.meta.migrations = done;
   await upkeepExercises();
   await adaptProgram();
@@ -70,7 +82,7 @@ async function upkeepExercises() {
     Object.assign(typed, { ...std, id: typed.id, archived: !!typed.archived, repMin: typed.repMin || std.repMin, repMax: typed.repMax || std.repMax });
     await db.put('exercises', typed);
   }
-  const missing = [...ADDED_V24, ...ADDED_V213, ...ADDED_V30].filter(n => !byName(n)).map(classify);
+  const missing = [...ADDED_V24, ...ADDED_V213, ...ADDED_V30, ...ADDED_V44].filter(n => !byName(n)).map(classify);
   if (missing.length) { S.exercises.push(...missing); await db.putMany('exercises', missing); }
   // v2.13: gym machines and cables go up 5 kg, Smith 10 kg. Fix the old 2.5 kg step and names the old rules misread
   // ("Machine" contains "chin" → back; "(Smith Machine)" → dumbbell). Id, sets and rep range stay.
@@ -154,6 +166,8 @@ const ICONS = {
   import: 'M12 4v11M7 10l5 5 5-5M5 20h14', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   faster: 'M4 16l6-6 4 4 6-7M15 7h5v5', plus: 'M12 5v14M5 12h14',
   up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', x: 'M6 6l12 12M18 6L6 18',
+  bike: 'M2 17a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M15 17a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M5.5 17l3.5-8h6l3.5 8M9 9l3.2 8H5.5M15 9l-1.2-3.2H11.5',
+  swim: 'M2 18.5c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M4.5 13.5l5.5-4 3.5 3 3.5-2.5M16 6.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0',
 };
 const icon = (name, size = 18, sw = 2) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name]}"/>${name === 'cam' ? '<circle cx="12" cy="13" r="3.5"/>' : ''}</svg>`;
 const BACK = icon('back', 18, 2.4), UP = icon('up', 15, 2.2), DOWN = icon('down', 15, 2.2), XX = icon('x', 15, 2.2);
@@ -165,6 +179,11 @@ const MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 // File sizes: KB under 1 MB (so a small photo never shows "0.0 MB"), else MB with one decimal.
 const fmtSize = b => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
 const fmtKm = km => (Math.round((km || 0) * 10) / 10).toFixed(1);
+// Bike and swim text: "Indoor bike", "Pool swim"; distance in km (bike) or m (swim); km/h or pace per 100 m.
+const actTitle = a => (a.sport === 'bike' ? (a.setting ? `${a.setting} bike` : 'Bike ride') : (a.setting ? `${a.setting} swim` : 'Swim'));
+const fmtM = m => Math.round(m).toLocaleString('en-US');
+const actDist = a => (!(a.dist > 0) ? '' : a.sport === 'swim' ? `${fmtM(a.dist)} m` : `${+a.dist.toFixed(1)} km`);
+const actRate = a => (!(a.dist > 0 && a.durSec > 0) ? '' : a.sport === 'swim' ? `${fmtDur(Math.round(a.durSec / (a.dist / 100)))} /100 m` : `${(a.dist / (a.durSec / 3600)).toFixed(1)} km/h`);
 const chips = (name, opts, val) => `<div class="chips">${opts.map(([v, label]) => `<button class="chip ${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${name}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
 const weekKey = iso => { const d = parseLocal(iso); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return isoDate(d); };
 const isLift = ex => ex && ex.kind === 'lift';
@@ -289,14 +308,15 @@ routes[''] = function home() {
   const wk = weekKey(nowIso());
   const wkSess = doneSessions().filter(s => weekKey(s.start) === wk);
   const wkRuns = S.runs.filter(r => weekKey(r.date) === wk);
+  const wkActs = S.activities.filter(a => weekKey(a.date) === wk);
   const wkSets = wkSess.reduce((a, s) => a + s.entries.reduce((b, e) => b + (isLift(exById(e.exId)) ? workingSets(e, exById(e.exId)).length : 0), 0), 0);
   const km = wkRuns.reduce((a, r) => a + (r.distKm || 0), 0);
-  // Monday → Sunday of this week: mint = lifted, blue = ran, both = half and half, grey = rest.
+  // Monday → Sunday of this week: mint = lifted, blue = ran, biked or swam (cardio), both = half and half, grey = rest.
   const mon = parseLocal(wk), todayIso = today();
   const days = [...'MTWTFSS'].map((letter, i) => {
     const d = new Date(mon); d.setDate(mon.getDate() + i);
     const iso = isoDate(d);
-    const l = wkSess.some(s => s.start.slice(0, 10) === iso), r = wkRuns.some(x => x.date.slice(0, 10) === iso);
+    const l = wkSess.some(s => s.start.slice(0, 10) === iso), r = [...wkRuns, ...wkActs].some(x => x.date.slice(0, 10) === iso);
     return `<div class="${iso === todayIso ? 'today' : ''}"><i class="${l && r ? 'lr' : l ? 'l' : r ? 'r' : ''}"></i><span>${letter}</span></div>`;
   }).join('');
   // Home: logo and the daily line, this week (working sets as the hero), the two actions, a short Recent list.
@@ -321,7 +341,7 @@ routes[''] = function home() {
     <div class="wk">
       <span><b>${wkSess.length}</b> session${wkSess.length === 1 ? '' : 's'}</span>
       <span class="km"><b>${fmtKm(km)}</b> km run</span>
-      <span class="key"><span><i style="background:var(--accent)"></i>lift</span><span><i style="background:var(--run)"></i>run</span></span>
+      <span class="key"><span><i style="background:var(--accent)"></i>lift</span><span><i style="background:var(--run)"></i>cardio</span></span>
     </div>
   </section>
   ${act ? `<a class="card resume" href="#/workout/${act.id}"><b>Session in progress</b><span>${act.location ? `${act.location} · ` : ''}started ${fmtTime(act.start)} · ${act.entries.length} exercises</span><span class="go">Resume →</span></a>` : ''}
@@ -368,10 +388,16 @@ function homeRecent(limit = 5) {
   const items = [
     ...doneSessions().map(s => ({ d: s.start, s })),
     ...S.runs.map(r => ({ d: r.date, r })),
+    ...S.activities.map(a => ({ d: a.date, a })),
   ].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, limit);
   if (!items.length) return '<p class="muted small">Nothing logged yet.</p>';
   const right = (iso, l) => `<div class="rl">${shortDay(iso)}${l ? `<span>${l}</span>` : ''}</div>`;
   return `<div class="recent-home">${items.map(i => {
+    if (i.a) {
+      const a = i.a;
+      const sub = [actDist(a), a.durSec ? fmtDur(a.durSec) : '', actRate(a)].filter(Boolean).join(' · ');
+      return `<a class="rr" href="#/run/${a.id}"><span class="ico" style="color:var(--run)">${icon(a.sport)}</span><div class="rt"><b>${esc(actTitle(a))}</b><span>${sub}</span></div>${right(a.date, a.location)}</a>`;
+    }
     if (i.r) {
       const r = i.r;
       const title = r.type === 'Race' && r.raceName ? esc(r.raceName) : `${r.type === 'Treadmill' ? 'Treadmill' : r.type} run`;
@@ -386,7 +412,7 @@ function homeRecent(limit = 5) {
   }).join('')}</div>`;
 }
 function backupDue() {
-  if (!doneSessions().length && !S.runs.length) return false;
+  if (!doneSessions().length && !S.runs.length && !S.activities.length) return false;
   const lb = S.meta.lastBackup;
   return !lb || daysBetween(lb.slice(0, 10), today()) >= 7;
 }
@@ -394,14 +420,19 @@ function backupDue() {
 // A segmented control (one choice). Same data-act as chips, so the existing handler applies.
 const seg = (name, opts, val) => `<div class="seg">${opts.map(([v, label]) => `<button class="${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${name}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
 
-// History: grouped by month, a thin stripe on each row (mint = session, blue = run).
+// History: grouped by month, a thin stripe on each row (mint = session, blue = run, bike or swim).
 function activityList(limit, filter = 'all') {
   const items = [
     ...(filter !== 'run' ? doneSessions().map(s => ({ t: 'lift', d: s.start, s })) : []),
     ...(filter !== 'lift' ? S.runs.map(r => ({ t: 'run', d: r.date, r })) : []),
+    ...(filter !== 'lift' ? S.activities.map(a => ({ t: 'act', d: a.date, a })) : []),
   ].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, limit);
   if (!items.length) return `<p class="muted">Nothing logged yet.</p>`;
   const row = i => {
+    if (i.t === 'act') {
+      const a = i.a, dist = actDist(a), time = a.durSec ? fmtDur(a.durSec) : '';
+      return `<a class="row r" href="#/run/${a.id}"><div><b>${esc(actTitle(a))}</b><span class="muted small">${fmtDate(a.date)}</span></div><div class="right"><b>${dist || time}</b><span class="muted small">${dist ? actRate(a) || time : ''}</span></div></a>`;
+    }
     if (i.t === 'run') {
       const r = i.r;
       return `<a class="row r" href="#/run/${r.id}"><div><b>${r.type === 'Race' && r.raceName ? esc(r.raceName) : `${r.type} run`}${camMark(r.id)}</b><span class="muted small">${fmtDate(r.date)}</span></div><div class="right"><b>${r.distKm} km</b><span class="muted small">${fmtPace(r.durSec, r.distKm)}</span></div></a>`;
@@ -421,8 +452,10 @@ function activityList(limit, filter = 'all') {
     const [y, m] = g.k.split('-');
     const ses = g.items.filter(i => i.t === 'lift').length;
     const km = g.items.filter(i => i.t === 'run').reduce((a, i) => a + (i.r.distKm || 0), 0);
-    const runs = g.items.length - ses;
-    const sum = [ses ? `<b>${ses}</b> session${ses === 1 ? '' : 's'}` : '', runs ? `<b class="km">${fmtKm(km)}</b> km` : ''].filter(Boolean).join(' · ');
+    const runs = g.items.filter(i => i.t === 'run').length;
+    const nOf = sp => g.items.filter(i => i.t === 'act' && i.a.sport === sp).length, bikes = nOf('bike'), swims = nOf('swim');
+    const sum = [ses ? `<b>${ses}</b> session${ses === 1 ? '' : 's'}` : '', runs ? `<b class="km">${fmtKm(km)}</b> km` : '',
+      bikes ? `<b class="km">${bikes}</b> bike${bikes === 1 ? '' : 's'}` : '', swims ? `<b class="km">${swims}</b> swim${swims === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
     return `<div class="monthh"><span>${MONTHS_FULL[+m - 1].toUpperCase()}${y === thisYear ? '' : ` ${y}`}</span><span>${sum}</span></div><div class="list histlist">${g.items.map(row).join('')}</div>`;
   }).join('');
 }
@@ -441,7 +474,7 @@ routes.plan = function plan() {
   const list = draft.exIds.map((id, i) => {
     const ex = exById(id);
     if (!ex) return '';
-    const rec = recommend(ex, { ...ctx, position: i }, { sessions: recSessions(), runs: S.runs, learned });
+    const rec = recommend(ex, { ...ctx, position: i }, { sessions: recSessions(), runs: S.runs, activities: S.activities, learned });
     const why = ui.openWhy['p' + id];
     return `<div class="card ex">
       <div class="exhead"><span class="num">${i + 1}</span>${exName(ex)}
@@ -819,7 +852,7 @@ function musclesCard(sessions, title, thresholds, unit, extra = '') {
 routes.history = function history() {
   const f = ui.histFilter;
   return `<header class="top"><h1>History</h1></header>
-  ${seg('histFilter', [['all', 'All'], ['lift', 'Sessions'], ['run', 'Runs']], f)}
+  ${seg('histFilter', [['all', 'All'], ['lift', 'Sessions'], ['run', 'Cardio']], f)}
   ${activityList(500, f)}`;
 };
 routes.history.tab = 'history';
@@ -861,17 +894,19 @@ const rpeBar = sel => `<div class="chips rpe">${Array.from({ length: 10 }, (_, i
 routes.run = function run(id) {
   const isNew = id === 'new';
   let r;
-  if (isNew) r = ui.runDraft || (ui.runDraft = { id: uid(), date: nowIso(), type: 'Easy', distKm: null, durSec: null, avgHr: null, rpe: null, location: null, sleep: null, notes: '', raceName: '' });
+  if (isNew) r = ui.runDraft || (ui.runDraft = { id: uid(), date: nowIso(), sport: 'run', type: 'Easy', distKm: null, durSec: null, avgHr: null, rpe: null, location: null, sleep: null, notes: '', raceName: '', setting: null, dist: null });
   else if (ui.runEdit && ui.runEdit.id === id) r = ui.runEdit;
-  else { const found = S.runs.find(x => x.id === id); r = found ? { ...found } : null; }
+  else { const found = S.runs.find(x => x.id === id) || S.activities.find(x => x.id === id); r = found ? { ...found } : null; }
   if (!r) return `<p>Run not found.</p>`;
   ui.runEdit = r;
+  if (r.sport && r.sport !== 'run') return activityForm(r, isNew);
   // The line draws once when the form opens filled; later re-renders (chip taps) keep it still.
   const anim = !ui.runAnimated; ui.runAnimated = true;
   const filled = r.distKm > 0 && r.durSec > 0;
   const saveBtn = `<button class="btn primary wide" data-act="saveRun" ${filled ? '' : 'disabled'}>${filled ? 'Save' : 'Add distance and time'}</button>`;
   return `<div class="run-theme">
   <header class="top"><button class="back" data-act="back" data-h="${isNew ? '#/' : '#/history'}" aria-label="Back">${BACK}</button><h1>${isNew ? 'Log run' : 'Run'}</h1></header>
+  ${isNew ? sportSeg(r) : ''}
   <section class="rhero ${r.distKm > 0 || r.durSec > 0 ? '' : 'idle'}" id="rhero" data-filled="${filled ? '1' : ''}">
     <div class="top2"><span class="rcap" id="rcap">${esc(runCap(r))}</span><span id="rwhen">${runWhen(r.date)}</span></div>
     <div class="dist"><span class="rk rgrad" id="rdist">${r.distKm > 0 ? r.distKm.toFixed(2) : '0.00'}</span><em>km</em></div>
@@ -900,11 +935,71 @@ routes.run = function run(id) {
   </div>${isNew ? '' : photoViewer()}`;
 };
 
+// Run · Bike · Swim, on a new entry only (an entry keeps its sport once saved).
+const sportSeg = r => `<div class="sportseg">${seg('rsport', [['run', 'Run'], ['bike', 'Bike'], ['swim', 'Swim']], r.sport || 'run')}</div>`;
+
+// Bike or swim: the same blue card and form as a run, with its own fields. Only the time is needed.
+function actVals(a) {
+  const sp = SPORTS[a.sport];
+  const big = a.dist > 0 ? (a.sport === 'swim' ? fmtM(a.dist) : a.dist.toFixed(2)) : a.sport === 'swim' ? '0' : '0.00';
+  const rate = actRate(a).replace(/ \/100 m| km\/h/, '');
+  return { sp, big, rate, cap: `${actTitle(a).toUpperCase()}${a.location ? ` · ${a.location.toUpperCase()}` : ''}`, any: a.dist > 0 || a.durSec > 0, filled: a.durSec > 0 };
+}
+function activityForm(a, isNew) {
+  const v = actVals(a), sp = v.sp;
+  const anim = !ui.runAnimated; ui.runAnimated = true;
+  const saveBtn = `<button class="btn primary wide" data-act="saveRun" ${v.filled ? '' : 'disabled'}>${v.filled ? 'Save' : 'Add time'}</button>`;
+  return `<div class="run-theme">
+  <header class="top"><button class="back" data-act="back" data-h="${isNew ? '#/' : '#/history'}" aria-label="Back">${BACK}</button><h1>${isNew ? `Log ${sp.noun}` : sp.noun[0].toUpperCase() + sp.noun.slice(1)}</h1></header>
+  ${isNew ? sportSeg(a) : ''}
+  <section class="rhero ${v.any ? '' : 'idle'}" id="rhero" data-filled="${v.filled ? '1' : ''}">
+    <div class="top2"><span class="rcap" id="rcap">${esc(v.cap)}</span><span id="rwhen">${runWhen(a.date)}</span></div>
+    <div class="dist"><span class="rk rgrad" id="rdist">${v.big}</span><em>${sp.unit}</em></div>
+    <div class="two"><div><b id="pace" class="${v.rate ? '' : 'none'}">${v.rate || '–'}</b><span>${sp.rateLbl}</span></div><div><b id="rtime" class="${a.durSec ? '' : 'none'}">${a.durSec ? fmtDur(a.durSec) : '0:00'}</b><span>time</span></div></div>
+    ${runLineSvg(anim && v.filled)}
+  </section>
+  <section class="card form">
+    <label>Where</label>${chips('rset', sp.settings.map(s => [s, s]), a.setting)}
+    <div class="grid2">
+      <div><label>Distance (${sp.unit})</label><input class="rfield" inputmode="${a.sport === 'swim' ? 'numeric' : 'decimal'}" data-run="dist" value="${a.dist ?? ''}" placeholder="optional"></div>
+      <div><label>Duration (h:mm:ss)</label><input class="rfield" inputmode="numeric" data-run="durSec" value="${a.durSec ? fmtDur(a.durSec) : ''}" placeholder="0:00:00"></div>
+    </div>
+    <span class="rquick">Quick entry: 4530 = 45:30</span>
+    <label>Date & time</label><input type="datetime-local" data-run="date" value="${a.date}">
+    <div class="half"><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${a.avgHr ?? ''}" placeholder="bpm"></div>
+    <label>Effort</label>${rpeBar(a.rpe)}
+    <label>Location</label>${chips('rloc', LOCS.map(l => [l, l]), a.location)}
+    <label>Notes</label><textarea data-run="notes" rows="2">${esc(a.notes || '')}</textarea>
+  </section>
+  ${isNew ? `<div class="sticky">${saveBtn}</div>` : `<div class="actions">${saveBtn}</div><div class="sessactions"><button class="dellink" data-act="delAct" data-id="${a.id}">Delete ${sp.noun}</button></div>`}
+  </div>`;
+}
+// Draws the decorative line once when the card goes from empty to filled.
+function drawLine(hero) {
+  const line = hero.querySelector('.live path[stroke]'), dot = hero.querySelector('.live circle');
+  [[line, 'a-draw'], [dot, 'a-pulse']].forEach(([el, c]) => { el.classList.remove(c); void el.getBoundingClientRect(); el.classList.add(c); });
+}
+function updateActHero(a, hero) {
+  const $ = id => document.getElementById(id);
+  const v = actVals(a), wasFilled = !!hero.dataset.filled;
+  hero.classList.toggle('idle', !v.any);
+  $('rdist').textContent = v.big;
+  const p = $('pace'); p.textContent = v.rate || '–'; p.classList.toggle('none', !v.rate);
+  const t = $('rtime'); t.textContent = a.durSec ? fmtDur(a.durSec) : '0:00'; t.classList.toggle('none', !a.durSec);
+  $('rcap').textContent = v.cap;
+  if (a.date) $('rwhen').textContent = runWhen(a.date);
+  if (v.filled && !wasFilled) drawLine(hero);
+  hero.dataset.filled = v.filled ? '1' : '';
+  const b = document.querySelector('[data-act=saveRun]');
+  if (b) { b.disabled = !v.filled; b.textContent = v.filled ? 'Save' : 'Add time'; }
+}
+
 // Live update of the hero while typing (no full re-render, so the field keeps focus).
 function updateRunHero(r) {
   const $ = id => document.getElementById(id);
   const hero = $('rhero');
   if (!hero) return;
+  if (r.sport && r.sport !== 'run') { updateActHero(r, hero); return; }
   const filled = r.distKm > 0 && r.durSec > 0;
   const wasFilled = !!hero.dataset.filled;
   hero.classList.toggle('idle', !(r.distKm > 0 || r.durSec > 0));
@@ -917,10 +1012,7 @@ function updateRunHero(r) {
   oldHint.outerHTML = runHint(r);
   const h = $('rhint');
   if (!hadHint && h.classList.contains('rhint') && !h.classList.contains('wait')) h.classList.add('a-up');
-  if (filled && !wasFilled) { // empty → filled: draw the line once
-    const line = hero.querySelector('.live path[stroke]'), dot = hero.querySelector('.live circle');
-    [[line, 'a-draw'], [dot, 'a-pulse']].forEach(([el, c]) => { el.classList.remove(c); void el.getBoundingClientRect(); el.classList.add(c); });
-  }
+  if (filled && !wasFilled) drawLine(hero); // empty → filled: draw the line once
   hero.dataset.filled = filled ? '1' : '';
   const b = document.querySelector('[data-act=saveRun]');
   if (b) { b.disabled = !filled; b.textContent = filled ? 'Save' : 'Add distance and time'; }
@@ -968,7 +1060,7 @@ routes.rundone = function rundone(id) {
 // ---------- PROGRESS → OVERVIEW (this period vs the one before) ----------
 function overviewHtml() {
   const days = ui.ovDays === 90 ? 90 : 30;
-  const { windows: w, cur, prev } = overview(S.sessions, S.runs, exById, today(), days);
+  const { windows: w, cur, prev } = overview(S.sessions, S.runs, exById, today(), days, S.activities);
   const range = ([a, b]) => `${fmtShort(a)} – ${fmtShort(b)}`;
   const hm = sec => { if (sec == null) return '–'; const m = Math.round(sec / 60), h = Math.floor(m / 60); return h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
   // Change vs the period before: up in colour, down neutral grey (never red).
@@ -998,6 +1090,9 @@ function overviewHtml() {
   <section class="card ov-run run-theme"><h3>Running</h3>
     <div class="kpi">${kpi(cur.runs, 'runs', delta(cur.runs - prev.runs))}${kpi(km1(cur.km), 'km', delta(km1(cur.km - prev.km)))}${kpi(cur.easyPace == null ? '–' : fmtDur(cur.easyPace), 'easy pace /km', paceTxt)}</div>
   </section>
+  ${cur.bikes + cur.swims + prev.bikes + prev.swims ? `<section class="card ov-act run-theme"><h3>Bike and swim</h3>
+    <div class="kpi">${kpi(cur.bikes, `bike ride${cur.bikes === 1 ? '' : 's'}`, delta(cur.bikes - prev.bikes))}${kpi(cur.swims, `swim${cur.swims === 1 ? '' : 's'}`, delta(cur.swims - prev.swims))}${kpi(hm(cur.actSec), 'time', delta(Math.round((cur.actSec - prev.actSec) / 60) * 60, hm))}</div>
+  </section>` : ''}
   <section class="card ov-groups"><div class="sechd"><h3>Muscle groups</h3><span class="muted small">sets incl. core &amp; mobility</span></div>
     ${GROUPS_SHOWN.map(g => `<div class="mg" data-g="${g}"><span>${g}</span><div class="tr"><i style="width:${(cur.groups[g] / max * 100).toFixed(1)}%"></i><s style="left:${(prev.groups[g] / max * 100).toFixed(1)}%"></s></div><b>${cur.groups[g]}</b></div>`).join('')}
     <div class="mgkey"><span><span class="k1"></span>Now</span><span><span class="k2"></span>Before (${prevTotal(prev)})</span></div>
@@ -1174,8 +1269,9 @@ routes.more.after = () => {
       const n = (arr, f = () => true) => (arr || []).filter(f).length;
       const d = data.data, when = data.exportedAt ? new Date(data.exportedAt) : null;
       const pl = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
-      const col = (head, ses, runs, bw, ph) => `<div><b>${head}</b>${pl(ses, 'session')}<br>${pl(runs, 'run')}<br>${bw} body weight<br>${pl(ph, 'photo')}</div>`;
-      const cmp = `<div class="cmp">${col('In the backup', n(d.sessions, x => x.status === 'done'), n(d.runs), n(d.bodyweight), n(d.photos))}${col('On this phone now', doneSessions().length, S.runs.length, S.bodyweight.length, S.photos.length)}</div>`;
+      const showAct = n(d.activities) + S.activities.length > 0; // bike and swim only when there are any
+      const col = (head, ses, runs, act, bw, ph) => `<div><b>${head}</b>${pl(ses, 'session')}<br>${pl(runs, 'run')}<br>${showAct ? `${act} bike/swim<br>` : ''}${bw} body weight<br>${pl(ph, 'photo')}</div>`;
+      const cmp = `<div class="cmp">${col('In the backup', n(d.sessions, x => x.status === 'done'), n(d.runs), n(d.activities), n(d.bodyweight), n(d.photos))}${col('On this phone now', doneSessions().length, S.runs.length, S.activities.length, S.bodyweight.length, S.photos.length)}</div>`;
       const msg = `Backup${when ? ` from ${fmtDate(isoDate(when))} ${isoDateTime(when).slice(11)}` : ''}. It replaces ALL data on this phone.`;
       if (!(await ask(msg, { title: 'Restore this backup?', ok: 'Replace all data', danger: true, html: cmp }))) { f.value = ''; return; }
       for (const s of STORES) {
@@ -1197,7 +1293,7 @@ const progState = () => S.meta.program || null;
 const sortByStart = arr => [...arr].sort((a, b) => (a.start < b.start ? -1 : 1));
 const liftSets = e => { const ex = exById(e.exId); return ex && ex.kind === 'lift' ? workingSets(e, ex).length : 0; };
 const cycleNow = p => cycleOf(programWeek(p.created, nowIso()));
-const buildFor = (p, cycle) => genProgram(p.answers, { sets: p.sets, perSession: p.perSession, week: cycle });
+const buildFor = (p, cycle) => genProgram(p.answers, { sets: p.sets, perSession: p.perSession, week: cycle, fresh: p.fresh?.cycle === cycle ? p.fresh.list : [] });
 function programNow(p = progState()) {
   if (!p) return null;
   const week = programWeek(p.created, nowIso()), cycle = cycleOf(week);
@@ -1281,7 +1377,8 @@ async function adaptProgram() {
 }
 
 const pfDefaults = () => {
-  const runs = S.runs.filter(r => daysBetween(r.date, isoDate(new Date())) <= 28).length / 4;
+  const recent = x => daysBetween(x.date, isoDate(new Date())) <= 28;
+  const runs = (S.runs.filter(recent).length + S.activities.filter(recent).length) / 4; // cardio: runs, bike rides and swims
   return { goal: 'Build muscle', exp: 'Over 3 years', days: 3, split: 'Full body', minutes: 60, prio: [], equip: ['dumbbell', 'bodyweight'], noMachines: [], cardio: runs >= 5 ? '5+' : runs >= 3 ? '3–4' : runs >= 1 ? '1–2' : 'None', easy: [], avoid: [], runsPerWeek: runs };
 };
 const pchips = (k, opts, on) => `<div class="chips">${opts.map(([v, l]) => `<button class="chip ${on(v) ? 'on' : ''}" data-act="pf" data-k="${k}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
@@ -1309,7 +1406,7 @@ function programForm() {
   <section class="card pq">
     <label>Priority muscles</label><p class="hint">Up to 2. Every other muscle is still trained at least once a week.</p>${pchips('prio', PRIORITIES.map(x => [x, x]), many('prio'))}
     <label>Equipment you have</label>${pchips('equip', EQUIPMENT.map(x => x), many('equip'))}${f.equip.includes('machine') ? '<button class="link" data-act="pfMachines">Which machines? ›</button>' : ''}
-    <label>Cardio per week</label>${pchips('cardio', ['None', '1–2', '3–4', '5+'].map(x => [x, x]), one('cardio'))}${runs ? `<p class="auto">From your logged runs: about ${runs} a week</p>` : ''}
+    <label>Cardio per week</label>${pchips('cardio', ['None', '1–2', '3–4', '5+'].map(x => [x, x]), one('cardio'))}${runs ? `<p class="auto">From your logged cardio: about ${runs} a week</p>` : ''}
     <label>Anything to go easy on? <span class="opt">optional</span></label>${pchips('easy', ['Knees', 'Lower back', 'Shoulders', 'Wrists'].map(x => [x, x]), many('easy'))}<p class="hint">If something hurts, check with a professional.</p>
     ${f.avoid?.length ? `<label>Not in your program</label><p class="hint">Exercises you replaced. Tap × to bring one back.</p><div class="chips">${f.avoid.map(n => `<button class="chip" data-act="pfUnavoid" data-v="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}
   </section>
@@ -1323,7 +1420,7 @@ routes.program = function program() {
   const p = g.p, a = p.answers;
   const show = ui.progDay != null && ui.progDay < g.sessions.length ? ui.progDay : g.today;
   const day = g.sessions[show];
-  const recent = (p.changes || []).map((c, i) => ({ ...c, i })).filter(c => !c.undone && daysBetween(c.date, isoDate(new Date())) < 7);
+  const recent = (p.changes || []).map((c, i) => ({ ...c, i })).filter(c => !c.undone && !c.fixed && daysBetween(c.date, isoDate(new Date())) < 7);
   const sug = p.suggest ? `<div class="ur"><span>${esc(p.suggest)} was skipped twice. Replace it?</span><span class="acts"><a data-act="progReplace">Replace</a><a data-act="progKeep">Keep</a></span></div>` : '';
   const upd = recent.length || sug ? `<section class="card upd"><b>Updated this week</b>${recent.map(c => `<div class="ur"><span>${esc(c.text)}</span><a data-act="progUndo" data-i="${c.i}">Undo</a></div>`).join('')}${sug}</section>` : '';
   const strong = a.goal === 'Get stronger' ? Object.keys(p.prevReps || {}).map(id => exById(id)?.name).filter(Boolean) : [];
@@ -1508,6 +1605,8 @@ routes.import.after = () => {
       res.dupes = res.sessions.filter(s => have.has(s.start)).length;
       res.sessions = res.sessions.filter(s => !have.has(s.start));
       res.runs = res.runs.filter(r => !haveRuns.has(r.date));
+      const haveActs = new Set(S.activities.filter(a => a.source === 'hevy').map(a => `${a.date}|${a.sport}`));
+      res.activities = (res.activities || []).filter(a => !haveActs.has(`${a.date}|${a.sport}`));
       ui.hevy = res;
       rerender();
     } catch (e) { tell(e.message); }
@@ -1550,7 +1649,12 @@ const actions = {
     } else if (name.startsWith('sloc:')) {
       const s = S.sessions.find(x => x.id === name.split(':')[1]);
       s.location = v; save('sessions', s); toast('Location updated');
-    } else if (['rtype', 'rrpe', 'rloc', 'rsleep'].includes(name)) {
+    } else if (name === 'rsport') {
+      // Time, date, heart rate, effort, location and notes carry over; a distance does not (km vs m).
+      const r = ui.runEdit;
+      if (r.sport !== v) { r.sport = v; r.dist = null; r.setting = v === 'run' ? null : SPORTS[v].settings[0]; ui.runAnimated = false; }
+    } else if (name === 'rset') ui.runEdit.setting = v;
+    else if (['rtype', 'rrpe', 'rloc', 'rsleep'].includes(name)) {
       const r = ui.runEdit;
       const key = { rtype: 'type', rrpe: 'rpe', rloc: 'location', rsleep: 'sleep' }[name];
       const nv = ['rpe', 'sleep'].includes(key) ? +v : v;
@@ -1604,8 +1708,20 @@ const actions = {
     if (!f.equip.length) { toast('Choose your equipment'); return; }
     const { runsPerWeek, ...answers } = f;
     const lifts = sortByStart(doneSessions().filter(s => s.entries.some(e => liftSets(e) > 0)));
-    const sets = setsHabit(lifts, liftSets);
-    const p = { answers: { ...answers, avoid: answers.avoid || [] }, created: isoDate(new Date()), sets, perSession: SLOTS_BY_SETS[sets][answers.minutes], next: 0, changes: [], prevReps: {} };
+    const sets = old ? old.sets : setsHabit(lifts, liftSets);
+    const perSession = old && old.answers.minutes === answers.minutes ? old.perSession : SLOTS_BY_SETS[sets][answers.minutes];
+    let p = { answers: { ...answers, avoid: answers.avoid || [] }, created: isoDate(new Date()), sets, perSession, next: 0, changes: [], prevReps: {} };
+    if (old) {
+      // Change answers keeps the timeline: same start date (week of 6, deload) and next program day. Earlier automatic
+      // changes stay in the record but can no longer be undone (their lists were made with the old answers).
+      const { lock, fresh, suggest, prevReps, answers: _a, ...keep } = old;
+      p = { ...keep, ...p, created: old.created, next: old.next || 0, changes: (old.changes || []).map(c => ({ ...c, fixed: true })) };
+      // Equipment just added (a type, or a machine ticked again) is used in this cycle's list.
+      const was = old.answers, off = new Set(was.noMachines || []);
+      const list = [...(answers.equip || []).filter(e => !(was.equip || []).includes(e)),
+        ...MACHINES.filter(([k]) => off.has(k) && !(answers.noMachines || []).includes(k)).flatMap(([, ns]) => ns)];
+      if (list.length) p.fresh = { cycle: cycleNow(p), list };
+    }
     restoreReps(old);
     if (answers.goal === 'Get stronger') {
       const g = genProgram(p.answers, { sets, perSession: p.perSession });
@@ -1614,7 +1730,7 @@ const actions = {
     setMeta('program', lightReps(lockFor(p)));
     if (draft && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan starts from the new program
     ui.progForm = null; ui.progMachines = false; ui.progDay = null;
-    toast(old ? 'Program updated' : 'Program created');
+    toast(old ? `Program updated · ${weekLabel(programNow()).replace(' · deload', '')} continues` : 'Program created');
     rerender(); window.scrollTo(0, 0);
   },
   progDay: el => { ui.progDay = +el.dataset.i; rerender(); },
@@ -1731,15 +1847,26 @@ const actions = {
   saveRun: () => {
     const r = ui.runEdit;
     readRunInputs(r);
-    if (!r.distKm || !r.durSec) { tell('Distance and duration are needed.'); return; }
     const isNew = location.hash === '#/run/new';
-    save('runs', r);
+    if (r.sport && r.sport !== 'run') {
+      if (!r.durSec) { tell('Duration is needed.'); return; }
+      const a = { id: r.id, date: r.date, sport: r.sport, setting: r.setting || null, durSec: r.durSec, dist: r.dist > 0 ? r.dist : null, avgHr: r.avgHr ?? null, rpe: r.rpe ?? null, location: r.location || null, notes: r.notes || '', ...(r.source ? { source: r.source } : {}) };
+      save('activities', a);
+      ui.runDraft = null; ui.runEdit = null;
+      toast(r.sport === 'bike' ? 'Bike ride saved' : 'Swim saved');
+      if (isNew) goTab('#/'); else goBack('#/history');
+      return;
+    }
+    if (!r.distKm || !r.durSec) { tell('Distance and duration are needed.'); return; }
+    const { sport, setting, dist, ...run } = r;
+    save('runs', run);
     ui.runDraft = null; ui.runEdit = null;
     toast('Run saved');
     // A new run gets its own summary with a positive line; Back from there goes Home, not to the form.
     if (isNew) goReplace(`#/rundone/${r.id}`); else goBack('#/history');
   },
   runDone: () => goTab('#/'),
+  delAct: async el => { if (await ask('This cannot be undone.', { title: 'Delete this entry?', ok: 'Delete', danger: true })) { remove('activities', el.dataset.id); goBack('#/history'); } },
   delRun: async el => { if (await ask('This cannot be undone.', { title: 'Delete this run?', ok: 'Delete', danger: true })) { remove('runs', el.dataset.id); if (photoOf(el.dataset.id)) remove('photos', el.dataset.id); goBack('#/history'); } },
   viewPhoto: el => { ui.photoView = el.dataset.id; openSheet(); rerender(); },
   closePhoto: () => closeSheet(),
@@ -1798,7 +1925,11 @@ const actions = {
     downloadFile(`lift-run-journey-sets-${stamp}.csv`, toCSV(rows), 'text/csv');
     const runs = [...S.runs].sort((a, b) => (a.date < b.date ? -1 : 1)).map(r => ({ date: r.date.slice(0, 10), time: r.date.slice(11), type: r.type, race: r.raceName || '', distance_km: r.distKm, duration_sec: r.durSec, pace_sec_per_km: r.distKm ? Math.round(r.durSec / r.distKm) : '', avg_hr: r.avgHr ?? '', rpe: r.rpe ?? '', location: r.location ?? '', sleep_h: r.sleep ?? '', work_h: r.location === 'Offshore' ? 12 : r.location ? 0 : '', notes: r.notes || '' }));
     setTimeout(() => downloadFile(`lift-run-journey-runs-${stamp}.csv`, toCSV(runs), 'text/csv'), 600);
-    toast('CSV exported (sets + runs)');
+    if (S.activities.length) {
+      const acts = [...S.activities].sort((a, b) => (a.date < b.date ? -1 : 1)).map(a => ({ date: a.date.slice(0, 10), time: a.date.slice(11), sport: a.sport, where: a.setting || '', distance: a.dist ?? '', unit: a.sport === 'swim' ? 'm' : 'km', duration_sec: a.durSec ?? '', avg_hr: a.avgHr ?? '', rpe: a.rpe ?? '', location: a.location ?? '', notes: a.notes || '' }));
+      setTimeout(() => downloadFile(`lift-run-journey-bike-swim-${stamp}.csv`, toCSV(acts), 'text/csv'), 1200);
+    }
+    toast(S.activities.length ? 'CSV exported (sets + runs + bike/swim)' : 'CSV exported (sets + runs)');
   },
   newEx: () => { const e = classify('New exercise ' + (S.exercises.length + 1)); save('exercises', e); go(`#/exercise/${e.id}`); },
   editRace: el => { ui.raceEdit = { ...S.races.find(r => r.id === el.dataset.id) }; rerender(); },
@@ -1821,8 +1952,10 @@ const actions = {
     await db.putMany('exercises', h.exercises); S.exercises.push(...h.exercises);
     await db.putMany('sessions', h.sessions); S.sessions.push(...h.sessions);
     await db.putMany('runs', h.runs); S.runs.push(...h.runs);
+    const acts = h.activities || [];
+    await db.putMany('activities', acts); S.activities.push(...acts);
     ui.hevy = null;
-    toast(`Imported ${h.sessions.length} sessions and ${h.runs.length} runs`);
+    toast(`Imported ${h.sessions.length} sessions and ${h.runs.length} runs${acts.length ? `, ${acts.length} bike/swim` : ''}`);
     goTab('#/history');
   },
   cancelImport: () => { ui.hevy = null; rerender(); },
@@ -1840,7 +1973,7 @@ function addEntry(s, exId) {
   const ex = exById(exId);
   const position = s.entries.length;
   const learned = learnFactors(recSessions(), S.exercises);
-  const rec = recommend(ex, { location: s.location, sleep: s.sleep, start: s.start, position }, { sessions: recSessions(), runs: S.runs, learned });
+  const rec = recommend(ex, { location: s.location, sleep: s.sleep, start: s.start, position }, { sessions: recSessions(), runs: S.runs, activities: S.activities, learned });
   const n = rec.kind === 'rec' ? rec.sets : rec.kind === 'last' && rec.last ? rec.last.sets.length : 2;
   s.entries.push({ exId, order: position, target: rec.kind === 'none' ? null : rec, sets: Array.from({ length: Math.max(1, n) }, () => ({ drop: [] })), note: '', rest: ex.rest ?? DEFAULT_REST, restFrom: ex.rest != null ? 'last' : 'default' });
 }
@@ -1866,6 +1999,7 @@ function readRunInputs(r) {
   document.querySelectorAll('[data-run]').forEach(inp => {
     const k = inp.dataset.run, v = inp.value;
     if (k === 'distKm') r.distKm = num(v);
+    else if (k === 'dist') r.dist = num(v);
     else if (k === 'durSec') r.durSec = parseDur(v);
     else if (k === 'avgHr') r.avgHr = num(v);
     else r[k] = v;

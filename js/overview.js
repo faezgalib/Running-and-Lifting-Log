@@ -36,7 +36,7 @@ export function periods(today, days) {
   return { cur: [curFrom, curTo], prev: [prevFrom, prevTo] };
 }
 
-function stats(sessions, runs, exById, [from, to]) {
+function stats(sessions, runs, exById, [from, to], acts = []) {
   const inWin = d => d >= from && d <= to;
   const ses = sessions.filter(s => s.status === 'done' && inWin(day(s.start)));
   const rns = runs.filter(r => r.distKm > 0 && inWin(day(r.date)));
@@ -58,9 +58,13 @@ function stats(sessions, runs, exById, [from, to]) {
   // Easy pace = total easy time / total easy distance (a long run weighs more than a short one).
   const easyPace = easyKm > 0 ? easy.reduce((a, r) => a + r.durSec, 0) / easyKm : null;
   // Where: every session and run with a location counts once.
+  // Bike and swim: counted on their own, never in running km or pace.
+  const act = acts.filter(a => inWin(day(a.date)));
+  const bikes = act.filter(a => a.sport === 'bike').length, swims = act.filter(a => a.sport === 'swim').length;
+  const actSec = act.reduce((a, x) => a + (x.durSec || 0), 0);
   const loc = { Home: 0, Gym: 0, Offshore: 0 };
-  for (const x of [...ses, ...rns]) if (x.location in loc) loc[x.location]++;
-  return { sessions: ses.length, liftSets, timeSec: timed ? timeSec : null, runs: rns.length, km, easyPace, groups, loc };
+  for (const x of [...ses, ...rns, ...act]) if (x.location in loc) loc[x.location]++;
+  return { sessions: ses.length, liftSets, timeSec: timed ? timeSec : null, runs: rns.length, km, easyPace, groups, loc, bikes, swims, actSec };
 }
 
 // Short words for where most training happened.
@@ -73,7 +77,7 @@ export function whereLabel(loc) {
   return `${sorted[0][0]} and ${sorted[1][0]}`;
 }
 
-export function overview(sessions, runs, exById, today, days) {
+export function overview(sessions, runs, exById, today, days, acts = []) {
   const w = periods(today, days);
-  return { windows: w, cur: stats(sessions, runs, exById, w.cur), prev: stats(sessions, runs, exById, w.prev) };
+  return { windows: w, cur: stats(sessions, runs, exById, w.cur, acts), prev: stats(sessions, runs, exById, w.prev, acts) };
 }

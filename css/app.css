@@ -580,3 +580,6 @@ details.why { padding: 16px; background: var(--surface); }
 .backup .safe { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 12px 0 0; font-size: 12.5px; color: var(--label); }
 .backup .safe svg { width: 14px; height: 14px; flex: none; }
 .vline { display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 8px; }
+
+/* v4.4: Run · Bike · Swim on a new log entry */
+.sportseg { margin: 0 0 12px; }

@@ -64,7 +64,9 @@ export const EQUIPMENT = [['dumbbell', 'Dumbbells'], ['barbell', 'Barbell'], ['m
 export const MACHINES = [['Chest press', ['Chest Press (Machine)']], ['Pec deck / fly', ['Chest Fly (Machine)']], ['Shoulder press', ['Seated Shoulder Press (Machine)']],
   ['Leg press', ['Leg Press (Machine)']], ['Squat machine', ['Squat (Machine)']], ['Leg extension', ['Leg Extension (Machine)']],
   ['Leg curl', ['Lying Leg Curl (Machine)', 'Seated Leg Curl (Machine)']], ['Calf raise', ['Seated Calf Raise (Machine)']],
-  ['Hip abduction', ['Hip Abduction (Machine)']], ['Rear delt fly', ['Rear Delt Reverse Fly (Machine)']]];
+  ['Hip abduction', ['Hip Abduction (Machine)']], ['Rear delt fly', ['Rear Delt Reverse Fly (Machine)']],
+  ['Multi press (chest + shoulder)', ['Chest Press (Machine)', 'Seated Shoulder Press (Machine)']]];
+export const MULTI_PRESS = 'Multi press (chest + shoulder)';
 export const equipOf = n => (/pull up|chin up|hanging leg raise/i.test(n) ? 'bar' : /pushdown/i.test(n) ? 'cable' : classify(n).kind === 'core' ? classify(n).equipment : equipmentOf(n));
 export const EASY = {
   Knees: /lunge|split squat|step up|leg extension|sumo|squat \(bodyweight\)/i,
@@ -78,14 +80,18 @@ const baseName = n => n.replace(/\s*\(.*\)$/, '');
 // Which exercises the answers allow: equipment (bodyweight always), machines the gym has, not replaced, not a go-easy movement.
 function okFor(a) {
   const have = new Set([...(a.equip || []), 'bodyweight']);
-  const noMach = new Set((a.noMachines || []).flatMap(l => (MACHINES.find(([k]) => k === l) || [, []])[1]));
+  // A machine exercise is out only when every machine that offers it is unticked (Chest press or Multi press).
+  const off = new Set(a.noMachines || []);
+  const names = on => MACHINES.filter(([k]) => off.has(k) !== on).flatMap(([, ns]) => ns);
+  const ticked = new Set(names(true)), noMach = new Set(names(false).filter(n => !ticked.has(n)));
   const avoid = new Set(a.avoid || []);
   return n => have.has(equipOf(n)) && !noMach.has(n) && !avoid.has(n) && !(a.easy || []).some(k => EASY[k].test(n));
 }
 
 /**
  * answers: { goal, exp, days, split, minutes, prio: [], equip: [], noMachines: [labels], cardio, easy: [], avoid: [names] }
- * opts: { sets (2|3), perSession (learned exercises per session), week (cycle number, for the big-muscle rotation) }
+ * opts: { sets (2|3), perSession (learned exercises per session), week (cycle number: big-muscle turns and where each
+ *         muscle's list of options starts), fresh (equipment types or machine exercises just added in Change answers) }
  * Returns { S, W, sets, sessions: [{ name, items: [{ m, n }] }], vol, notes, prioM }, or { fail }.
  */
 export function generate(answers, opts = {}) {
@@ -120,7 +126,7 @@ function balanced(a, opts) {
   return g;
 }
 
-function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
+function build(a, { sets = 2, perSession, week = 0, reserveBack = 0, fresh = [] }) {
   const days = a.days, split = a.split || 'Full body', exp = a.exp || 'Over 3 years';
   const S = perSession || SLOTS_BY_SETS[sets][a.minutes], W = days * S;
   const ok = okFor(a);
@@ -141,10 +147,17 @@ function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
   const sessions = SPLITS[split](days).map(type => ({ type, items: [] }));
   const vol = {}, used = {};
   const pick = (m, si) => {
-    const list = cands(m), k = used[m] || 0, items = sessions[si].items;
+    // Each cycle starts a muscle's options one further along, so every allowed option gets its turn over the cycles.
+    const list = cands(m), u = used[m] || 0, k = (u + week) % (list.length || 1), items = sessions[si].items;
     const taken = new Set(items.map(x => baseName(x.n))), again = items.some(x => x.m === m);
     const all = list.map((_, j) => list[(k + j) % list.length]).filter(n => !items.some(x => x.n === n));
     let order = all.filter(n => !taken.has(baseName(n)));
+    // Equipment just added: the muscle's first exercise of the week uses it (a leg curl machine replaces the RDL, even
+    // though it is an isolation move); later exercises keep the usual mix, so dumbbells still show up.
+    if (!u && fresh.length) {
+      const isNew = n => fresh.includes(n) || fresh.includes(equipOf(n)), f = order.filter(isNew);
+      if (f.length) return f.find(n => !isIsolation(n)) || f[0];
+    }
     // A priority muscle with only one movement (side delts: lateral raise) may do it twice with different equipment.
     if (!order.length && prioM.includes(m) && new Set(list.map(baseName)).size === 1) order = all;
     return (again ? order.find(isIsolation) : order.find(n => !isIsolation(n))) || order[0] || null;
@@ -216,7 +229,7 @@ function build(a, { sets = 2, perSession, week = 0, reserveBack = 0 }) {
   fill(runsALot ? others.filter(m => !LEGS.includes(m)) : others, oHi); // running 3+ times a week: legs stay at the lower amount
   // Priority muscles should get more than the same program without priorities; say so when there is no room.
   if (prioM.length) {
-    const b = build({ ...a, prio: [] }, { sets, perSession, week });
+    const b = build({ ...a, prio: [] }, { sets, perSession, week, fresh });
     for (const m of prioM) if ((vol[m] || 0) <= (b.vol?.[m] || 0)) notes.push(`${NAME[m]}: no room for extra sets${split === 'Full body' ? '' : ' in this split'}.`);
   }
   // Order: priority compounds → compounds → priority isolation → isolation → core and calves. Name each day.

@@ -52,7 +52,7 @@ For unilateral exercises, the weaker side counts. Targets are **per set**: set 1
 3. **Downtrend**: estimated 1RM down two sessions in a row (same location) → hold. Down three in a row → drop one step.
 4. **Context**: sleep ≤5 h → −1 rep (Home/Gym only); Offshore (12 h shift) when the baseline session was not Offshore → −1 rep. Once there is enough history (≥6 sessions in each condition), the app replaces these fixed rules with your own measured drop in performance. Tired days block a weight increase unless the last session ended with 3+ reps in reserve.
 5. **Order**: the exercise is planned 2+ positions later than usual → −1 rep.
-6. **Running load**: a long run (≥15 km, or type Long/Race) in the last 36 h → −1 rep for leg exercises.
+6. **Running load**: a long run (≥15 km, or type Long/Race) or a **bike ride of 90 min or more** (v4.4) in the last 36 h → −1 rep for leg exercises. Both together still give −1. A swim changes nothing.
 7. If adjustments push reps more than 2 below the range → drop one weight step instead. Not for big steps (5 kg or more): there the weight stays and only the target reps go down; the weight drops only by the below-the-range rule (rule 2) or after 3 sessions down in a row.
 
 ## Running
@@ -66,6 +66,14 @@ After saving a **new** run, a blue summary shows the distance as the big italic 
 - **Every step matters.** — any other run.
 Editing an existing run returns to History as before.
 Races: name, date, distance, target time, linked result → countdown on the run summary (not on Home).
+
+## Bike and swim (v4.4, log only)
+- **Where**: a new entry from the Run button starts with **Run · Bike · Swim** under the title (Run chosen; the run form is unchanged). A saved entry keeps its sport (no switch when editing).
+- **Bike**: Indoor | Outdoor, time, distance in km (optional). The blue card shows km, avg km/h and time. **Swim**: Pool | Open water, time, distance in metres (optional); the card shows metres, pace per 100 m and time. Both: date & time, avg HR (optional), effort, location, notes. No sleep question, no photo. Switching sport keeps time, date, HR, effort, location and notes; the distance is cleared (km vs m).
+- **Save** needs only the time ("Add time" until then). A new entry saves with a toast ("Bike ride saved" / "Swim saved") and goes Home; no summary screen, no records, no charts, no races.
+- **Stored apart from runs** (`activities` store, database v3), so running km, records, pace charts, easy pace and races never include bike or swim.
+- **Shown in**: Home Recent ("Indoor bike · 32 km · 1:15:00 · 25.6 km/h", bike or swim icon) and the week strip (a bike or swim day is blue like a run; the key reads "lift / cardio"). **Not** in This week's numbers (no bike/swim count; "km run" stays running only). History: rows with a blue stripe; the filter is All | Sessions | **Cardio** (runs, bike and swim); the month line adds "1 bike · 1 swim". Overview: a **Bike and swim** card (rides, swims, time) under Running, only when there are any; *Where you trained* counts them. Edit and delete from History.
+- Program: "Cardio per week" is filled from runs, bike rides and swims ("From your logged cardio").
 
 ## After Finish
 Right after Finish, a short positive line sits at the top (above the location and the muscle map), with a ring icon (trophy or tick) and three numbers under it: exercises, sets, minutes. It is chosen from the session, always positive:
@@ -102,7 +110,7 @@ Two tabs; **Records** opens first.
 When the app starts, Android shows its own splash: sometimes the Chrome logo first, then the app icon on the dark background, without text. For a web app on Android 12+ this screen can only hold the icon and background colour, so it cannot be changed from the app. A custom splash (logo + LIFT RUN JOURNEY, no Chrome logo) comes with the native app (ROADMAP phase 2). Home itself has no animation, so it appears instantly.
 
 ## Exercise library
-Starter list plus common cable, machine, dumbbell and bodyweight exercises, and 10 Smith machine exercises (v2.13: Bench Press, Incline Bench Press, Shoulder Press, Squat, Split Squat, Romanian Deadlift, Hip Thrust, Calf Raise, Bent Over Row, Shrug) (v2.4, e.g. Seated Cable Row, Face Pull, Leg Extension, Arnold Press, Hip Thrust, Chin Up, Tibialis Raise), and 19 exercises the training program can choose (v3.0, e.g. Lat Pulldown (Cable), Triceps Pushdown, Rear Delt Reverse Fly, Goblet Squat, Standing Calf Raise (Dumbbell)), each with a muscle-map entry. Missing ones are added on start; existing ones are never duplicated. An exercise the owner typed under a known alias is renamed to the standard name on start, keeping its sets ("row cable" → Seated Cable Row).
+Starter list plus common cable, machine, dumbbell and bodyweight exercises, and 10 Smith machine exercises (v2.13: Bench Press, Incline Bench Press, Shoulder Press, Squat, Split Squat, Romanian Deadlift, Hip Thrust, Calf Raise, Bent Over Row, Shrug) (v2.4, e.g. Seated Cable Row, Face Pull, Leg Extension, Arnold Press, Hip Thrust, Chin Up, Tibialis Raise), and 19 exercises the training program can choose (v3.0, e.g. Lat Pulldown (Cable), Triceps Pushdown, Rear Delt Reverse Fly, Goblet Squat, Standing Calf Raise (Dumbbell)), each with a muscle-map entry, and **Knee Drive (Band)** (v4.4: mobility, reps per side, a running drill). Missing ones are added on start; existing ones are never duplicated. An exercise the owner typed under a known alias is renamed to the standard name on start, keeping its sets ("row cable" → Seated Cable Row).
 
 ## Exercise picker
 **Recent** (5 most recently used) on top, clearly labelled. Everything else A–Z, grouped Lifts / Core / Mobility. Searching shows A–Z only.
@@ -116,7 +124,7 @@ Search is forgiving:
 Labelled body figure (front/back toggle), one green scale with clearly separated steps. Labels show muscle names only (no numbers); the legend below explains the shades in sets.
 - Shown after finishing a session ("Muscles worked") and weekly in Progress (this week / last week).
 - Counted in **working sets**. Primary muscle = 1 set, major helper = ½, minor helper = ¼. Core/abs is counted.
-- Mobility moves that work a muscle count fully, like any set (high reps close to failure are a real stimulus): Glute Bridge / Single Leg Glute Bridge (glutes 1, hamstrings ½), Clamshell, Fire Hydrants, Lateral Band Walks (glutes 1), Wall Sit (quads 1, glutes ¼), Plank (abs 1, obliques ½), Side Plank (obliques 1, abs ½), Copenhagen Plank (adductors 1, obliques ½), Bird Dog (lower back ½, glutes ½), Knee Raise with Bend (abs ½). Holds count a set when seconds were logged. Running drills (High Knees, A/B Skip, Toe Tap) and stretches are not counted.
+- Mobility moves that work a muscle count fully, like any set (high reps close to failure are a real stimulus): Glute Bridge / Single Leg Glute Bridge (glutes 1, hamstrings ½), Clamshell, Fire Hydrants, Lateral Band Walks (glutes 1), Wall Sit (quads 1, glutes ¼), Plank (abs 1, obliques ½), Side Plank (obliques 1, abs ½), Copenhagen Plank (adductors 1, obliques ½), Bird Dog (lower back ½, glutes ½), Knee Raise with Bend (abs ½). Holds count a set when seconds were logged. Running drills (High Knees, A/B Skip, Toe Tap, Knee Drive (Band)) and stretches are not counted.
 - The exercise → muscle table lives in `js/muscles.js` (`MUSCLE_MAP`). Unknown exercises fall back to their muscle group.
 - **Rows train the upper back first** (v3.0): every row = upper back 1, lats ½ (biceps ½, rear delts ¼). Pulldowns and pull-ups stay lats 1. Overview groups do not change (rows are still Back).
 
@@ -150,13 +158,13 @@ Behaves like a normal Android app:
 
 ## Training program (optional, v3.0)
 A suggestion, never an obligation: without a program everything works as before; with one, every session can still be changed.
-- **Start**: More → Training program, or the "Want a training program?" card on Plan (× hides it for good). 7 questions: goal (Build muscle / Get stronger / Lose fat), experience, days per week (2–6) and split, time per session (45/60/75/90), **up to 2 priority muscles**, equipment (+ "Which machines?"), cardio per week (filled from logged runs), and optional "go easy on" (knees, lower back, shoulders, wrists — not medical advice).
+- **Start**: More → Training program, or the "Want a training program?" card on Plan (× hides it for good). 7 questions: goal (Build muscle / Get stronger / Lose fat), experience, days per week (2–6) and split, time per session (45/60/75/90), **up to 2 priority muscles**, equipment (+ "Which machines?", including **Multi press (chest + shoulder)** since v4.4: it gives both Chest Press and Seated Shoulder Press (Machine); a machine exercise is out only when every machine that offers it is unticked), cardio per week (filled from logged runs, bike rides and swims), and optional "go easy on" (knees, lower back, shoulders, wrists — not medical advice).
 - **Split**: chosen from a check of every combination of answers. Full body for 2–5 days, Upper / Lower for 6 (Push / Pull / Legs and others can be picked; they favour priorities less often).
 - **Size**: exercises per session start at 45/60/75/90 min = 5/7/8/10 with 2 sets (4/6/7/8 with 3). Sets per exercise follow the user's habit (median working sets in the last 6 sessions; new users 2).
 - **How it is built** (`js/program.js`, checked against every combination of answers; 0 rule violations):
   1. One direct exercise for each of 13 muscles (quads, hamstrings, glutes, calves, chest, front/side/rear delts, lats, upper back, biceps, triceps, core). Too few exercises in a week: calves → core → rear delts → glutes → overhead press → lateral raise are left out, each with a plain note. **Biceps and triceps are never left out.**
   2. Priorities first: extra exercises alternate between the 2 priorities and inside them (Back = lats ↔ upper back; Shoulders = side ↔ rear delts, never a front raise; Arms = biceps ↔ triceps, overhead extension first).
-  3. Big muscles that are not a priority (chest, quads, hamstrings, glutes, lats, upper back) aim for 4 sets a week: when the week is tight they **take turns cycle by cycle** (v4.3; before: week by week); with room, all do. No note.
+  3. Big muscles that are not a priority (chest, quads, hamstrings, glutes, lats, upper back) aim for 4 sets a week: when the week is tight they **take turns cycle by cycle** (v4.3; before: week by week); with room, all do. No note. Each muscle's list of options also **starts one further along each cycle** (v4.4), so a muscle with one exercise a week (front delts, hamstrings…) does not always get its first option: machine one cycle, dumbbell the next.
   4. Then other muscles, then priorities to their upper amount. Max 20 sets per muscle a week. Running 3+ times a week: legs get no extra exercises.
   5. Per session: small muscles 1 exercise (2 for a priority, different movements); never the same movement twice (except lateral raise cable + dumbbell for a Shoulders priority). Order: priority compounds → compounds → priority isolation → isolation → core/calves. Each program day is numbered **Program #1, #2…** (not "Day", which read like a calendar day); its name = groups of the first two main lifts ("Program #2 · Back & Hamstrings").
   6. Priorities need at least 16 exercises a week; below that they are turned off with the reason.
@@ -165,6 +173,7 @@ A suggestion, never an obligation: without a program everything works as before;
 - **Program page**: priority chips (no set totals), "Updated this week" with Undo, Program #1/#2/#3 selector (the next one has a dot; with more than 3 just #1…#6), one row per exercise (muscle, Priority tag, sets, reps); **tap a row → "Replace …?"** (v4.2): the next option for that muscle takes its place from the next session (if none fits, the muscle is left out and the toast says so). Replaced exercises are listed in Change answers under "Not in your program"; × brings one back. Why this program, Change answers, red Stop program.
 - **Plan**: filled with today's day (next in order), still editable as before. One line "Program #2 · Back & Hamstrings ›" opens Choose program (any program day, or **Free session**, which does not move the program on). **Home shows nothing of the program** (Lift: "Start a session"). Finishing a program day moves to the next one.
 - **Adapts to the trend** (at most once a week, with Undo): the session stores what was planned. If 3 of the last 4 program sessions did not finish the list → one exercise fewer; if all 4 finished within the chosen time → one more (3–10, never under 8 a week). Sets habit is re-read only when a new cycle starts (v4.3). The weekly ±1 exercise changes only the end of each session (v4.3): one fewer drops the last exercise (never the only biceps or triceps of the week); one more adds an exercise at its place in the order; every other exercise stays. Undo puts the list back. An exercise skipped in the last 2 sessions that planned it → "Replace it?" (Replace / Keep).
+- **Equipment changes** (v4.4): **Change answers keeps the timeline** — same start date (week X of 6, deload), same next program day, same sets per exercise; earlier automatic changes stay listed but can no longer be undone. The list for the current cycle is rebuilt with the new answers. Equipment **just added** (a type, or a machine ticked again) is used at once: each muscle's first exercise of the week takes an option with it when there is one (a leg curl machine replaces the RDL, even though it is an isolation move); later exercises keep the usual mix, so dumbbells still show up when a muscle has 2+ exercises. With short sessions (one exercise per muscle) the whole list can move to the new equipment for that cycle; the next cycle rotates again. Equipment removed: exercises that need it are left out. The toast says "Program updated · week X of 6 continues". Only Stop program + a new program starts again at week 1.
 - **Cycle lock** (v4.3): a cycle is 6 weeks (5 training weeks + the deload week). The exercise list is built at the start of a cycle and **locked** (`program.lock` in meta), so every exercise keeps its progress history. It is rebuilt only when a new cycle starts or by Change answers; app updates with new rules take effect from the next cycle. Replace changes only that exercise (same place, next option for the same muscle). The program page and Plan show "week X of 6" (no cycle number, which read as confusing).
 - **Deload**: every 6th week, same exercises with half the sets (rounded up). Deload sessions never feed targets, personal bests or verdicts; the line after Finish says "Deload done. Lighter on purpose."
 - **Data**: the program lives in `meta` (`program`), so it is part of every backup and restore. No network calls.
@@ -186,8 +195,8 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 ## Data
 - **Photos are inside the same backup** (no separate photo backup). More shows "Includes N photos · X MB" under Share backup when there are photos. Restoring replaces photos too.
 - **Share backup**: one tap opens the Android share sheet (Gmail, Drive, WhatsApp) so the file leaves the phone. The shared file ends in `.txt` (Android only shares certain file types; the content is the same JSON). Falls back to saving in Downloads where sharing is not available. Restore accepts `.json` and `.txt`. **Save to phone** keeps the plain download.
-- **Restore** first shows what is in the file (date, sessions, runs, body weight, photos) next to what is on the phone, in a styled dialog, then asks before replacing everything ("Replace all data").
-- Export for Excel: CSV (two files: sets, runs).
+- **Restore** first shows what is in the file (date, sessions, runs, bike/swim when there are any, body weight, photos) next to what is on the phone, in a styled dialog, then asks before replacing everything ("Replace all data").
+- Export for Excel: CSV (two files: sets, runs; a third, bike/swim, when there are any).
 - Backup reminder: a small dot on the **More** tab after 7 days without a backup. No warning text on the home screen.
 - Import: JSON backup (restore), Hevy CSV.
 
@@ -195,6 +204,7 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 - Location: dates within the offshore periods you enter → Offshore. Otherwise sessions with machine/cable exercises → Gym, the rest → Home.
 - Treadmill rows are not imported. They only help decide the location.
 - "Running" rows → runs (editable afterwards, e.g. race date).
+- "Cycling" (or "Spinning") rows → bike, "Swimming" rows → swim (distance in metres), not lift entries (v4.4; the exact Hevy names are not verified).
 - "Stretching" rows → mobility with duration.
 - Notes "Kiri beda N" → Left = Right − N for unilateral exercises. All other notes are kept as text.
 - Weights are imported exactly as recorded (some exercises are a total of 2 dumbbells).
@@ -209,10 +219,10 @@ Keep it to these; no new colours for other features.
 
 ## Home screen
 - **Logo** (centred, about 116 px wide) with LIFT RUN JOURNEY underneath, a short rule, the **daily line** (author in small green capitals; Sundays always "No human is limited. — Eliud Kipchoge"), then greeting and date ("Good evening · Fri 18 Dec"). No last-30-days line (removed in v4.0 to keep the top calm).
-- **This week** card: working sets as the big number, a Mon–Sun strip (mint = lifted, blue = ran, half and half = both, grey = rest, today in bold), then "N sessions · X.X km run" with a lift/run key.
+- **This week** card: working sets as the big number, a Mon–Sun strip (mint = lifted, blue = ran, biked or swam, half and half = both, grey = rest, today in bold), then "N sessions · X.X km run" (running only) with a lift/cardio key. No bike or swim count here (v4.4).
 - Resume card when a session is in progress. No race countdown on Home (kept clean); it shows on the run summary and in More → Races.
 - **Lift** ("Start a session", mint) and **Run** ("Log a run", dark with a blue arrow) side by side.
-- **Recent**: at most 5 rows — icon tile (mint lift, blue run), title, one short line, and on the right the day ("Today", "Wed", "Sun 13") with the location in grey. "See all" → History.
+- **Recent**: at most 5 rows — icon tile (mint lift, blue run, bike or swim), title, one short line, and on the right the day ("Today", "Wed", "Sun 13") with the location in grey. "See all" → History.
 - Tone: positive. No warnings or negative messages on the home screen.
 
 ## Design v4.0

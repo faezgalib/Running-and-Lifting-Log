@@ -18,10 +18,12 @@ export function parsePeriods(text) {
 
 const SKIP = new Set(['Treadmill']);
 const RUN = new Set(['Running']);
+// Bike and swim become activities (log only), not lift entries. Swim distance is stored in metres.
+const ACT = n => (/^(cycling|spinning)\b/i.test(n) ? 'bike' : /^swimming\b/i.test(n) ? 'swim' : null);
 const isMachine = n => /\(machine\)|\(cable\)|pushdown|pulldown/i.test(n);
 
 /**
- * Returns { sessions, runs, exercises (new ones), stats } — nothing is written here.
+ * Returns { sessions, runs, activities, exercises (new ones), stats } — nothing is written here.
  * existing: current exercise list (matched by name).
  */
 export function convertHevy(text, periodsText, existing = []) {
@@ -43,8 +45,8 @@ export function convertHevy(text, periodsText, existing = []) {
     bySession.get(key).push(r);
   }
 
-  const sessions = [], runs = [];
-  const stats = { sessions: 0, sets: 0, runs: 0, skipped: 0, lr: 0, loc: { Home: 0, Gym: 0, Offshore: 0 } };
+  const sessions = [], runs = [], activities = [];
+  const stats = { sessions: 0, sets: 0, runs: 0, acts: 0, skipped: 0, lr: 0, loc: { Home: 0, Gym: 0, Offshore: 0 } };
 
   for (const [, rs] of bySession) {
     const start = hevyDate(rs[0].start_time);
@@ -65,6 +67,15 @@ export function convertHevy(text, periodsText, existing = []) {
         if (km || sec) {
           runs.push({ id: uid(), date: start, type: km >= 15 ? 'Long' : 'Easy', distKm: km, durSec: sec, avgHr: null, rpe: null, location, sleep: null, work: null, notes: r.exercise_notes || '', source: 'hevy' });
           stats.runs++;
+        }
+        continue;
+      }
+      const sport = ACT(name);
+      if (sport) {
+        const km = parseFloat(r.distance_km) || 0, sec = parseFloat(r.duration_seconds) || 0;
+        if (km || sec) {
+          activities.push({ id: uid(), date: start, sport, setting: null, durSec: sec || null, dist: km ? (sport === 'swim' ? Math.round(km * 1000) : km) : null, avgHr: null, rpe: null, location, notes: r.exercise_notes || '', source: 'hevy' });
+          stats.acts++;
         }
         continue;
       }
@@ -103,5 +114,5 @@ export function convertHevy(text, periodsText, existing = []) {
 
   function existingOrNew(id) { return Object.values(exByName).find(e => e.id === id); }
 
-  return { sessions, runs, exercises: newEx, stats };
+  return { sessions, runs, activities, exercises: newEx, stats };
 }

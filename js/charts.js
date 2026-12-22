@@ -1,111 +1,83 @@
-// Small hand-written SVG charts (no dependencies, works offline).
+// Hand-written SVG charts. Drag a finger along a chart to read any point; the reading replaces the line above it.
 import { esc } from './util.js';
 
-export const LOC_COLORS = { Home: 'var(--home)', Gym: 'var(--gym)', Offshore: 'var(--off)' };
-
-const W = 340, H = 180, P = { l: 34, r: 10, t: 12, b: 24 };
+const W = 350, P = { l: 4, r: 40, t: 14, b: 24 };
+export const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
 
 // Y axis with round numbers: the smallest step from `steps` that needs at most `maxN` intervals.
-// 13.5–17.5 kg → 13, 14, 15, 16, 17, 18 (17.5 sits between 17 and 18). Always whole numbers with the default steps.
-export const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
-export function niceAxis(min, max, steps = STEPS, maxN = 5) {
+// 13.5–17.5 kg → 12, 14, 16, 18. Always whole numbers with the default steps.
+export function niceAxis(min, max, steps = STEPS, maxN = 4) {
   if (min === max) { min -= steps[0]; max += steps[0]; }
   let list = steps, step;
-  for (;;) {
-    step = list.find(s => Math.ceil(max / s) - Math.floor(min / s) <= maxN);
-    if (step) break;
-    list = list.map(s => s * 10);
-  }
-  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
-  const ticks = [];
+  for (;;) { step = list.find(s => Math.ceil(max / s) - Math.floor(min / s) <= maxN); if (step) break; list = list.map(s => s * 10); }
+  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step, ticks = [];
   for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v);
   return { lo, hi, ticks };
 }
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dm = d => `${d.getDate()} ${MON[d.getMonth()]}`;
+const f = n => n.toFixed(1);
+let gid = 0;
 
-const fmtTick = v => String(Math.round(v));
-
-/**
- * series: [{ name, color, points: [{ x: Date|number, y, color?, label? }], dashed? }]
- * Tapping the chart shows the label of the nearest point (phones have no hover).
- */
-export function lineChart(series, { yLabel = '', xFmt = d => `${d.getDate()}/${d.getMonth() + 1}`, yFmt = fmtTick, height = H, invert = false, cornerNote = '', steps = STEPS } = {}) {
-  const pts = series.flatMap(s => s.points);
-  if (pts.length < 1) return `<p class="muted small">Not enough data yet.</p>`;
-  const xs = pts.map(p => +p.x), ys = pts.map(p => p.y);
-  const [x0, x1] = xs.length > 1 && Math.min(...xs) !== Math.max(...xs) ? [Math.min(...xs), Math.max(...xs)] : [Math.min(...xs) - 864e5, Math.max(...xs) + 864e5];
-  const axis = niceAxis(Math.min(...ys), Math.max(...ys), steps);
-  const [y0, y1] = [axis.lo, axis.hi];
-  const h = height;
-  const X = x => P.l + ((+x - x0) / (x1 - x0)) * (W - P.l - P.r);
-  // invert: smaller values plotted higher (e.g. pace, where lower = faster).
-  const Y = y => invert ? P.t + ((y - y0) / (y1 - y0)) * (h - P.t - P.b) : h - P.b - ((y - y0) / (y1 - y0)) * (h - P.t - P.b);
-  let g = '';
-  for (const t of axis.ticks) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${P.l - 4}" y="${Y(t) + 3}" class="ax" text-anchor="end">${esc(yFmt(t))}</text>`;
-  const xt = [x0, (x0 + x1) / 2, x1];
-  xt.forEach((t, i) => { g += `<text x="${X(t)}" y="${h - 6}" class="ax" text-anchor="${['start', 'middle', 'end'][i]}">${esc(xFmt(new Date(t)))}</text>`; });
-  for (const s of series) {
-    const sp = [...s.points].sort((a, b) => a.x - b.x);
-    if (sp.length > 1) g += `<polyline fill="none" stroke="${s.color}" stroke-width="1.6" ${s.dashed ? 'stroke-dasharray="4 3"' : ''} stroke-opacity=".7" points="${sp.map(p => `${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ')}"/>`;
-    for (const p of sp) g += pointSvg(X(p.x), Y(p.y), p.color || s.color, p.shape, p.label);
-  }
-  if (yLabel) g += `<text x="${P.l}" y="9" class="ax">${esc(yLabel)}</text>`;
-  if (cornerNote) g += `<text x="${W - P.r}" y="9" class="ax note" text-anchor="end">${esc(cornerNote)}</text>`;
-  return `<div class="chartbox"><svg viewBox="0 0 ${W} ${h}" class="chart tappable" role="img" aria-label="${esc(yLabel)}">${g}</svg></div>`;
+/** One line over time. points: [{x: Date, y, color?, shape?, label}]. `label` may hold <b>…</b> (already escaped by the caller). */
+export function lineChart(series, { yLabel = '', yFmt = v => String(Math.round(v)), height = 210, invert = false, steps = STEPS, hint = '', dots = true, trend = false } = {}) {
+  const s = series[0], pts = [...s.points].sort((a, b) => a.x - b.x), id = `g${++gid}`;
+  if (!pts.length) return '<p class="muted">Not enough data yet.</p>';
+  let x0 = +pts[0].x, x1 = +pts.at(-1).x; if (x0 === x1) { x0 -= 864e5; x1 += 864e5; }
+  const ys = pts.map(p => p.y), ax = niceAxis(Math.min(...ys), Math.max(...ys), steps), h = height;
+  const X = x => P.l + (+x - x0) / (x1 - x0) * (W - P.l - P.r), Y = y => { const t = (y - ax.lo) / (ax.hi - ax.lo); return invert ? P.t + t * (h - P.t - P.b) : h - P.b - t * (h - P.t - P.b); };
+  let g = ax.ticks.map(t => `<line class="grid" x1="0" x2="${W - P.r + 6}" y1="${f(Y(t))}" y2="${f(Y(t))}"/><text class="ax" x="${W}" y="${f(Y(t) + 4)}" text-anchor="end">${esc(yFmt(t))}</text>`).join('');
+  g += `<text class="ax" x="0" y="${h - 4}">${dm(new Date(x0))}</text><text class="ax" x="${W - P.r + 6}" y="${h - 4}" text-anchor="end">${dm(new Date(x1))}</text>`;
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${f(X(p.x))} ${f(Y(p.y))}`).join('');
+  if (pts.length > 1 && !trend) g += `<defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity=".22"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient></defs><path class="late" d="${line}L${f(X(pts.at(-1).x))} ${h - P.b}L${f(X(pts[0].x))} ${h - P.b}Z" fill="url(#${id})"/><path class="ln" pathLength="1" d="${line}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+  // trend: points stay quiet, a moving average carries the message (pace).
+  if (trend && pts.length > 3) { const av = pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 4), i + 5); return { x: p.x, y: w.reduce((a, q) => a + q.y, 0) / w.length }; }); g += `<path class="ln" pathLength="1" d="${av.map((p, i) => `${i ? 'L' : 'M'}${f(X(p.x))} ${f(Y(p.y))}`).join('')}" fill="none" stroke="${s.color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`; }
+  g += `<line class="guide" y1="${P.t}" y2="${h - P.b}" x1="0" x2="0"/>`;
+  const last = pts.length - 1;
+  pts.forEach((p, i) => {
+    const c = p.color || s.color, at = `cx="${f(X(p.x))}" cy="${f(Y(p.y))}" data-tip="${esc(p.label || '')}"`;
+    if (p.shape === 'hollow') g += `<circle class="late" ${at} r="3.4" fill="var(--bg)" stroke="${c}" stroke-width="1.8"/>`;
+    else if (p.shape === 'ring') g += `<circle class="late" ${at} r="5" fill="var(--text)"/>`;
+    else if (p.pb) g += `<circle class="late" ${at} r="5" fill="${c}" stroke="var(--text)" stroke-width="2"/>`;
+    else if (i === last && !trend) g += `<circle class="late" ${at} r="6" fill="${c}" stroke="var(--bg)" stroke-width="3"/>`;
+    else g += `<circle class="late" ${at} r="${dots ? 3.2 : 2.4}" fill="${c}" ${trend ? 'fill-opacity=".55"' : ''}/>`;
+  });
+  return `<div class="chartbox"><p class="read" data-rest="${esc(hint)}">${hint}</p><svg class="chart scrub" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(yLabel)}">${g}</svg></div>`;
 }
 
-// shape: 'dot' (default, filled), 'hollow' (outline only), 'ring' (larger, white outline).
-function pointSvg(x, y, color, shape, label) {
-  const c = `cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" data-tip="${esc(label || '')}"`, t = `<title>${esc(label || '')}</title>`;
-  if (shape === 'hollow') return `<circle ${c} r="3.2" fill="var(--surface)" stroke="${color}" stroke-width="1.5">${t}</circle>`;
-  if (shape === 'ring') return `<circle ${c} r="5" fill="${color}" stroke="var(--text)" stroke-width="1.5">${t}</circle>`;
-  return `<circle ${c} r="3" fill="${color}">${t}</circle>`;
+/** This period against the one before, both added up day by day. The gap at the end is the difference. */
+export function compareChart(cur, prev, { color, fmt, tips, from, to, height = 216, hint = '' }) {
+  const n = cur.length, h = height, R = 52, max = Math.max(cur.at(-1), prev.at(-1), 1) * 1.04;
+  const X = i => i / (n - 1) * (W - R), Y = v => h - P.b - v / max * (h - P.t - P.b);
+  const path = a => a.map((v, i) => `${i ? 'L' : 'M'}${f(X(i))} ${f(Y(v))}`).join('');
+  const gap = path(cur) + [...prev].map((v, i) => [v, i]).reverse().map(([v, i]) => `L${f(X(i))} ${f(Y(v))}`).join('') + 'Z';
+  let yc = Y(cur.at(-1)), yp = Y(prev.at(-1)), tc = yc, tp = yp;
+  if (Math.abs(tc - tp) < 20) { const m = (tc + tp) / 2, up = tc <= tp ? -1 : 1; tc = m + up * 10; tp = m - up * 10; }
+  const g = `<line class="grid" x1="0" x2="${W - R}" y1="${h - P.b}" y2="${h - P.b}"/><path class="late" d="${gap}" fill="${color}" fill-opacity=".13"/>
+    <path d="${path(prev)}" fill="none" stroke="#5a666d" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><path class="ln" pathLength="1" d="${path(cur)}" fill="none" stroke="${color}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <line class="guide" y1="${P.t}" y2="${h - P.b}" x1="0" x2="0"/><circle cx="${W - R}" cy="${f(yp)}" r="4" fill="#5a666d"/><circle class="late" cx="${W - R}" cy="${f(yc)}" r="6" fill="${color}" stroke="var(--bg)" stroke-width="3"/>
+    <text class="end late" x="${W - R + 11}" y="${f(tc + 5)}" fill="${color}">${esc(fmt(cur.at(-1)))}</text><text class="end" x="${W - R + 11}" y="${f(tp + 5)}" fill="var(--muted)">${esc(fmt(prev.at(-1)))}</text>
+    <text class="ax" x="0" y="${h - 4}">${esc(from)}</text><text class="ax" x="${W - R}" y="${h - 4}" text-anchor="end">${esc(to)}</text>
+    ${tips.map((t, i) => `<circle cx="${f(X(i))}" cy="${f(Y(cur[i]))}" r="0" fill="${color}" data-tip="${esc(t)}"/>`).join('')}`;
+  return `<div class="chartbox"><p class="read" data-rest="${esc(hint)}">${hint}</p><svg class="chart scrub" viewBox="0 0 ${W} ${h}" role="img" aria-label="This period against the one before">${g}</svg></div>`;
 }
 
-/** Show the label of the point nearest to a tap on a line chart. Returns true if handled. */
+let held = null;
+const release = () => { if (!held) return; const { box, read, hit } = held; held = null; box.classList.remove('on'); hit?.classList.remove('hit'); read.innerHTML = read.dataset.rest; };
 export function chartTap(ev) {
-  const svg = ev.target.closest && ev.target.closest('svg.chart.tappable');
-  document.querySelectorAll('.chartbox .tip').forEach(t => t.remove());
-  document.querySelectorAll('.chartbox circle.hit').forEach(c => c.classList.remove('hit'));
-  if (!svg) return false;
-  const pts = [...svg.querySelectorAll('circle[data-tip]')];
-  if (!pts.length) return true;
-  const box = svg.getBoundingClientRect(), k = box.width / W;
-  const tx = (ev.clientX - box.left) / k;
-  const near = pts.reduce((a, c) => (Math.abs(+c.getAttribute('cx') - tx) < Math.abs(+a.getAttribute('cx') - tx) ? c : a));
-  near.classList.add('hit');
-  const tip = document.createElement('div');
-  tip.className = 'tip';
-  tip.textContent = near.dataset.tip;
-  const wrap = svg.parentElement;
-  wrap.appendChild(tip);
-  // SVG elements have no offsetTop, so place the label from the boxes on screen.
-  const wb = wrap.getBoundingClientRect();
-  const cx = box.left - wb.left + +near.getAttribute('cx') * k, cy = box.top - wb.top + +near.getAttribute('cy') * k;
-  const left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), wrap.clientWidth - tip.offsetWidth);
-  const top = cy - tip.offsetHeight - 10 < 0 ? cy + 12 : cy - tip.offsetHeight - 10;
-  tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+  const svg = ev.target.closest && ev.target.closest('svg.scrub');
+  if (!svg) { release(); return false; }
+  const box = svg.parentElement, pts = [...svg.querySelectorAll('circle[data-tip]')]; if (!pts.length) return true;
+  if (held && held.box !== box) release();
+  const b = svg.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * W;
+  const near = pts.reduce((a, c) => (Math.abs(c.getAttribute('cx') - x) < Math.abs(a.getAttribute('cx') - x) ? c : a));
+  const read = box.querySelector('.read');
+  if (held?.hit !== near) { held?.hit?.classList.remove('hit'); near.classList.add('hit'); }
+  held = { box, read, hit: near }; box.classList.add('on'); read.innerHTML = near.dataset.tip;
+  const gl = svg.querySelector('.guide'); gl.setAttribute('x1', near.getAttribute('cx')); gl.setAttribute('x2', near.getAttribute('cx'));
   return true;
 }
-
-/** bars: [{ label, value, color? }] */
-export function barChart(bars, { yLabel = '', height = H, color = 'var(--accent)' } = {}) {
-  if (!bars.length) return `<p class="muted small">Not enough data yet.</p>`;
-  const axis = niceAxis(0, Math.max(...bars.map(b => b.value), 1)), max = axis.hi;
-  const h = height;
-  const bw = (W - P.l - P.r) / bars.length;
-  const Y = v => h - P.b - (v / max) * (h - P.t - P.b);
-  let g = '';
-  for (const t of axis.ticks) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${P.l - 4}" y="${Y(t) + 3}" class="ax" text-anchor="end">${fmtTick(t)}</text>`;
-  const every = Math.ceil(bars.length / 6);
-  bars.forEach((b, i) => {
-    const x = P.l + i * bw + bw * 0.15;
-    g += `<rect x="${x.toFixed(1)}" y="${Y(b.value).toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${(h - P.b - Y(b.value)).toFixed(1)}" rx="2" fill="${b.color || color}"><title>${esc(b.label)}: ${+(+b.value).toFixed(1)}</title></rect>`;
-    if (i % every === 0) g += `<text x="${(x + bw * 0.35).toFixed(1)}" y="${h - 6}" class="ax" text-anchor="middle">${esc(b.label)}</text>`;
-  });
-  if (yLabel) g += `<text x="${P.l}" y="9" class="ax">${esc(yLabel)}</text>`;
-  return `<svg viewBox="0 0 ${W} ${h}" class="chart" role="img">${g}</svg>`;
-}
-
-export function legend(items) {
-  return `<div class="legend">${items.map(([label, color]) => `<span><i style="background:${color}"></i>${esc(label)}</span>`).join('')}</div>`;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', ev => { if (ev.target.closest?.('svg.scrub')) chartTap(ev); });
+  document.addEventListener('pointermove', ev => { if (held && (ev.buttons || ev.pointerType === 'touch') && ev.target.closest?.('svg.scrub')) chartTap(ev); });
 }

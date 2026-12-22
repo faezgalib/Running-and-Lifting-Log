@@ -1,12 +1,12 @@
 // Offline cache. Bump VERSION whenever app files change so phones pick up the update.
 // Cache-first: the app opens from the phone and uses no data. The browser only re-checks this
-// small file (~1 KB); the full app (~220 KB with fonts) is downloaded again only when VERSION changes.
-const VERSION = 'lrj-4.5';
+// small file (~1 KB); the full app (~180 KB with the font) is downloaded again only when VERSION changes.
+const VERSION = 'lrj-5.0';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/util.js', 'js/seed.js', 'js/recommend.js', 'js/hevy.js', 'js/charts.js', 'js/muscles.js', 'js/search.js', 'js/overview.js', 'js/program.js',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/logo.png',
-  'fonts/inter-tight.woff2', 'fonts/inter-tight-italic.woff2',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
+  'fonts/inter-tight.woff2',
 ];
 
 self.addEventListener('install', e => {

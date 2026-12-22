@@ -81,3 +81,15 @@ export function overview(sessions, runs, exById, today, days, acts = []) {
   const w = periods(today, days);
   return { windows: w, cur: stats(sessions, runs, exById, w.cur, acts), prev: stats(sessions, runs, exById, w.prev, acts) };
 }
+
+// Day-by-day running totals for a window, so a chart can lay this period over the one before. The last value of each
+// list equals the total from stats() for the same window.
+export function cumulative(sessions, runs, exById, [from], days) {
+  const out = { sets: [], sessions: [], time: [], km: [] }, t = { sets: 0, sessions: 0, time: 0, km: 0 };
+  for (let i = 0; i < days; i++) {
+    const s = stats(sessions, runs, exById, [shift(from, i), shift(from, i)]);
+    t.sets += s.liftSets; t.sessions += s.sessions; t.time += s.timeSec || 0; t.km += s.km;
+    for (const k in t) out[k].push(t[k]);
+  }
+  return out;
+}

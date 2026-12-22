@@ -36,8 +36,10 @@ Each exercise has:
 1. **Check-in**: location, sleep.
 2. **Plan**: pick 5–7 exercises and order them. The app shows a recommended weight × reps × sets for each, with the reasons.
 3. **Log**: enter actual weight and reps per set (Left/Right for unilateral). Optional "reps left in tank" (0/1/2/3+) on the last set. Drop sets are added to a set (with Left/Right reps for unilateral exercises) and count for volume, not for recommendations.
-4. **Rest**: chosen per exercise, not measured — **1:00 / 1:30 / 2:00 / 3:00 / Custom** on each exercise card (Custom: "230" or "2:30" = 2:30, "3" = 3 min, "90" = 90 s). Every exercise starts at **2:00**; not changing it means 2:00. A changed rest is remembered for that exercise ("Same as last time"). Shown per exercise in the session ("Rest 2:00") and in the CSV export (`rest_sec`). Rest is not measured from the ✓ taps any more (that included the set itself and late taps); old measured rests are not shown.
-5. **Finish**: summary of target vs actual ("N/M sets hit"). A set hits when it matches the target weight and reps, **or** when it is heavier and at least as strong by estimated 1RM (80 × 10 hits a 70 × 11 target). Lighter with more reps still needs the target weight. All sets hit = green; otherwise neutral grey (never red or orange — those colours mean locations).
+   **One exercise open at a time** (v5.0): the first unfinished one is open; every other exercise is one row (name, target). When all its sets are ticked, the next one opens below while the finished one stays open for reps in tank, note or a drop set. It folds to one row (its sets, then a tick; "New best" next to the tick when it was a record) at the first tick of another exercise. A half-done row shows "1 of 2". Tap a row to open it; one opened by hand never folds by itself. The set you tap stays under your finger when a card above folds.
+   **Barbell at the top**: one plate per exercise on each side; every set done fills its plate. "N of M sets" is under it.
+4. **Rest**: chosen per exercise, not measured — **1:00 / 1:30 / 2:00 / 3:00 / Custom** in the open exercise (Custom: "230" or "2:30" = 2:30, "3" = 3 min, "90" = 90 s). Every exercise starts at **2:00**; not changing it means 2:00. A changed rest is remembered for that exercise ("Same as last time"). Shown per exercise in the session ("Rest 2:00") and in the CSV export (`rest_sec`). Rest is not measured from the ✓ taps any more (that included the set itself and late taps); old measured rests are not shown.
+5. **Finish**: summary of target vs actual ("N/M sets hit"). A set hits when it matches the target weight and reps, **or** when it is heavier and at least as strong by estimated 1RM (80 × 10 hits a 70 × 11 target). Lighter with more reps still needs the target weight. All sets hit = green; otherwise neutral grey, never red.
 
 The active session is saved continuously, so closing the app does not lose it.
 
@@ -57,9 +59,9 @@ For unilateral exercises, the weaker side counts. Targets are **per set**: set 1
 
 ## Running
 Manual entry (~30 s): type (Easy, Tempo, Interval, Long, Race, Treadmill), distance, duration, avg HR (optional), date, effort 1–10, location, sleep, notes. Pace is calculated.
-**Log run (v4.0)**: a live card at the top fills in while typing — distance as the big italic number, pace (blue) and time, a decorative run line, and "N s/km faster than your last N <type> runs" only when faster (same rule as the run summary). Empty, it says "Type distance and time. Your pace shows up here." Effort is a 10-step bar that fills up to the chosen number, with a word (1 Very easy, 2–3 Easy, 4–5 Moderate, 6 Somewhat hard, 7–8 Hard, 9 Very hard, 10 All out). **Save** stays off and reads "Add distance and time" until both are filled. Date & time has its own full-width row so the whole date and time are visible on every phone (v4.1). In More, long values (a race name) end with "…" instead of pushing the row past the card; photo size shows KB under 1 MB.
+**Log run (v4.0)**: the top of the page fills in while typing — distance as the big number, pace and time, and "N s/km faster than your last N <type> runs" only when faster (same rule as the run summary). Empty, it says "Type distance and time. Your pace shows up here." Effort is a 10-step bar that fills up to the chosen number, with a word (1 Very easy, 2–3 Easy, 4–5 Moderate, 6 Somewhat hard, 7–8 Hard, 9 Very hard, 10 All out). **Save** stays off and reads "Add distance and time" until both are filled. Date and time has its own full-width row so the whole date and time are visible on every phone (v4.1). In More, long values (a race name) end with "…"; photo size shows KB under 1 MB.
 Duration can be typed on the number pad without ":" — read like a stopwatch: `4530` = 45:30, `003000` = 0:30:00, `13000` = 1:30:00, `45` = 45 min. The field shows the parsed h:mm:ss after leaving it.
-After saving a **new** run, a blue summary shows the distance as the big italic number (with the run line drawing in), one positive line, tiles for time, pace, avg HR and effort (when given); "N s/km faster than your last N <type> runs" only when faster; this week's km by day (bars grow in, today highlighted) with the month's total; the next race countdown if any; sleep small at the bottom (no old record shown). Done → Home; Back goes Home, not to the form:
+After saving a **new** run, a blue summary shows the distance rolling up as the big number (with the run line from the logo drawing in), one positive line, then time, pace, avg HR and effort (when given); "N s/km faster than your last N <type> runs" only when faster; this week's km by day (today highlighted) with the month's total; the next race countdown if any (no old record shown). Done → Home; Back goes Home, not to the form:
 - **Your longest run yet.** — farther than every other run (treadmill and races count).
 - **Your fastest pace yet.** — fastest pace of all outdoor runs of 5 km or more (treadmill never counts for pace).
 - **Your longest run this month.** — farther than every other run this month (treadmill counts; the first run of a month does not count).
@@ -69,23 +71,24 @@ Races: name, date, distance, target time, linked result → countdown on the run
 
 ## Bike and swim (v4.4, log only)
 - **Where**: a new entry from the Run button starts with **Run · Bike · Swim** under the title (Run chosen; the run form is unchanged). A saved entry keeps its sport (no switch when editing).
-- **Bike**: Indoor | Outdoor, time, distance in km (optional). The blue card shows km, avg km/h and time. **Swim**: Pool | Open water, time, distance in metres (optional); the card shows metres, pace per 100 m and time. Both: date & time, avg HR (optional), effort, location, notes. No sleep question, no photo. Switching sport keeps time, date, HR, effort, location and notes; the distance is cleared (km vs m).
+- **Bike**: Indoor | Outdoor, time, distance in km (optional). The top shows km, avg km/h and time. **Swim**: Pool | Open water, time, distance in metres (optional); the top shows metres, pace per 100 m and time. Both: date & time, avg HR (optional), effort, location, notes. No sleep question, no photo. Switching sport keeps time, date, HR, effort, location and notes; the distance is cleared (km vs m).
 - **Save** needs only the time ("Add time" until then). A new entry saves with a toast ("Bike ride saved" / "Swim saved") and goes Home; no summary screen, no records, no charts, no races.
 - **Stored apart from runs** (`activities` store, database v3), so running km, records, pace charts, easy pace and races never include bike or swim.
-- **Shown in**: Home Recent ("Indoor bike · 32 km · 1:15:00 · 25.6 km/h", bike or swim icon) and the week strip (a bike or swim day is blue like a run; the key reads "lift / cardio"). **Not** in This week's numbers (no bike/swim count; "km run" stays running only). History: rows with a blue stripe; the filter is All | Sessions | **Cardio** (runs, bike and swim); the month line adds "1 bike · 1 swim". Overview: a **Bike and swim** card (rides, swims, time) under Running, only when there are any; *Where you trained* counts them. Edit and delete from History.
+- **Shown in**: Home Recent (distance, or time when there is none, with km/h or pace per 100 m) and the week plates on Home (minutes of cardio go down in blue, bike and swim included). **Not** in This week's numbers (no bike/swim count; "km run" stays running only). History: the same blue rows as runs; the filter is All | Sessions | **Cardio** (runs, bike and swim); the month line adds "1 bike · 1 swim". Overview: a **Bike and swim** list (rides, swims, time) under Running, only when there are any; *Where you trained* counts them. Edit and delete from History.
 - Program: "Cardio per week" is filled from runs, bike rides and swims ("From your logged cardio").
 
 ## After Finish
-Right after Finish, a short positive line sits at the top (above the location and the muscle map), with a ring icon (trophy or tick) and three numbers under it: exercises, sets, minutes. It is chosen from the session, always positive:
-- **You beat it today.** — at least one lift set a personal best. A **Personal best** card follows for each one: trophy and name, the gain as a small mint pill ("+2.5 kg" or "+1 rep"), the new set large ("55 kg × 8") and the old record under it ("was 52.5 kg × 10 · 14 Nov").
+Right after Finish (redesigned in v5.0): the barbell of the session loads plate by plate — one plate per exercise, record plates bright — then one short positive line and three numbers that roll up: sets, exercises, minutes. The line is chosen from the session, always positive:
+- **Lat Pulldown, up 5 kg.** — one personal best: the line names it. Two or more: **3 personal bests.**
 - **You nailed it.** — every planned target was hit.
 - **Done. Every session counts.** — any other day (a miss is never mentioned).
-It shows only once; opening the session later from History does not show it. The muscle map itself is unchanged.
+- **Deload done. Lighter on purpose.** — a deload session.
+Below: the personal bests, the muscle map, an optional photo and "See session". The sets themselves are not repeated here. **Done** is always in reach at the bottom and goes Home. The line shows only once; opening the session later from History shows the normal session page.
 
 ## Personal best
 A set is a personal best when it is heavier than any earlier main set of that exercise, or has more reps at the same weight (weaker side for left/right; drop sets not counted). A first-ever exercise has no record to beat, so it is not a personal best.
-- **During the session**: when a set marked done is a personal best, a green **PB** badge appears under it ("heaviest ever (was 52.5 kg)" or "most reps at 50 kg (was 10)") and a short "Personal best · 55 kg × 8" message shows.
-- **After Finish**: the Personal best card (see After Finish).
+- **During the session** (v5.0): when a ticked set is a personal best, **New best** opens right under that set: the number rolls from the old record to the new one, the plates of a small barbell slide in, and "Was 52.5 kg, 14 Nov" is under it with the gain. The newest one is large; earlier ones in the same exercise become one quiet line ("New best +1 rep"). No pop-up message.
+- **After Finish** and on the saved session page: every record with the gain, the new set and the old one ("was 52.5 kg × 10 · 14 Nov").
 
 ## Mobility and core
 Logged inside any session. Formats: reps / hold / distance, optional per side. No progression recommendation.
@@ -104,10 +107,10 @@ Optional log at any time.
 ## Exercise panel (tap any exercise name: plan, session, summary)
 Two tabs; **Records** opens first.
 - **Records** (no chart): weighted lifts show the heaviest weight lifted for **at least** N reps (so more reps never shows a heavier weight), rows 1 up to the most reps done (max 20), with the date. Left/right exercises have **Right** and **Left** columns. Reps-only exercises show the most reps in one set, holds the longest hold, distances the farthest. Main sets only (drop sets not counted); imported Hevy sessions count. No colours.
-- **History**: est. 1RM chart (points coloured by location) and the last 10 sessions with location.
+- **History**: est. 1RM chart and the last 10 sessions with location.
 
 ## Splash screen
-When the app starts, Android shows its own splash: sometimes the Chrome logo first, then the app icon on the dark background, without text. For a web app on Android 12+ this screen can only hold the icon and background colour, so it cannot be changed from the app. A custom splash (logo + LIFT RUN JOURNEY, no Chrome logo) comes with the native app (ROADMAP phase 2). Home itself has no animation, so it appears instantly.
+When the app starts, Android shows its own splash: sometimes the Chrome logo first, then the app icon on the dark background, without text. For a web app on Android 12+ this screen can only hold the icon and background colour, so it cannot be changed from the app. A custom splash (logo + LIFT RUN JOURNEY, no Chrome logo) comes with the native app (ROADMAP phase 2). Home is drawn at once; its plates only grow in.
 
 ## Exercise library
 Starter list plus common cable, machine, dumbbell and bodyweight exercises, and 10 Smith machine exercises (v2.13: Bench Press, Incline Bench Press, Shoulder Press, Squat, Split Squat, Romanian Deadlift, Hip Thrust, Calf Raise, Bent Over Row, Shrug) (v2.4, e.g. Seated Cable Row, Face Pull, Leg Extension, Arnold Press, Hip Thrust, Chin Up, Tibialis Raise), and 19 exercises the training program can choose (v3.0, e.g. Lat Pulldown (Cable), Triceps Pushdown, Rear Delt Reverse Fly, Goblet Squat, Standing Calf Raise (Dumbbell)), each with a muscle-map entry, and **Knee Drive (Band)** (v4.4: mobility, reps per side, a running drill). Missing ones are added on start; existing ones are never duplicated. An exercise the owner typed under a known alias is renamed to the standard name on start, keeping its sets ("row cable" → Seated Cable Row).
@@ -121,7 +124,9 @@ Search is forgiving:
 - When nothing matches by name, a **Did you mean** list shows up to 5 closest exercises (with the muscle that matched). "+ Create" stays below it with a note that a typo would make a separate history.
 
 ## Muscle map
-Labelled body figure (front/back toggle), one green scale with clearly separated steps. Labels show muscle names only (no numbers); the legend below explains the shades in sets.
+Labelled body figure (Front | Back), one green scale from dark to bright with clearly separated steps. Labels show muscle names only (no numbers), dim when not trained; the legend below explains the shades in sets.
+- **The figure** (redrawn in v5.0): a calm silhouette without a face, with real muscle shapes and thin dark gaps between them. Shapes adapted from `react-native-body-highlighter` (MIT, licence in `js/BODY-LICENSE.txt`), stored in `js/muscles.js`; nothing loads from the internet. Only the left half is stored; the right half is its mirror.
+- It opens on the side trained most (forearms, traps and calves show on both sides, so they do not count); the side you choose wins while you stay on the page.
 - Shown after finishing a session ("Muscles worked") and weekly in Progress (this week / last week).
 - Counted in **working sets**. Primary muscle = 1 set, major helper = ½, minor helper = ¼. Core/abs is counted.
 - Mobility moves that work a muscle count fully, like any set (high reps close to failure are a real stimulus): Glute Bridge / Single Leg Glute Bridge (glutes 1, hamstrings ½), Clamshell, Fire Hydrants, Lateral Band Walks (glutes 1), Wall Sit (quads 1, glutes ¼), Plank (abs 1, obliques ½), Side Plank (obliques 1, abs ½), Copenhagen Plank (adductors 1, obliques ½), Bird Dog (lower back ½, glutes ½), Knee Raise with Bend (abs ½). Holds count a set when seconds were logged. Running drills (High Knees, A/B Skip, Toe Tap, Knee Drive (Band)) and stretches are not counted.
@@ -129,19 +134,20 @@ Labelled body figure (front/back toggle), one green scale with clearly separated
 - **Rows train the upper back first** (v3.0): every row = upper back 1, lats ½ (biceps ½, rear delts ¼). Pulldowns and pull-ups stay lats 1. Overview groups do not change (rows are still Back).
 
 ## Progress tab
-Two tabs so charts never mix: **Lifting | Running**.
+Three tabs so charts never mix: **Lifting | Running | Overview**.
 - **Lifting**, in two titled sections:
-  - **Exercise progress** (top, used most): one exercise chosen from a searchable A–Z list. Two centred buttons of equal width: **Weight** (opens first) = the heaviest weight actually lifted in each session, and **Est. 1RM**. Points are coloured by location. Tap the chart to see the nearest point's date and weight × reps (phones have no hover). Below the chart, **Recent sessions**: the last 5 sessions with weight × reps per set ("47.5 kg × 10, 10 · 45 kg × 11"; left/right as "R10/L9"), location and set count; tap a row to open the session. Left vs Right chart for unilateral exercises.
-  - **Weekly overview** (all exercises): muscle map (this week / last week), working sets per week.
-- **Running** (in running blue): km per week, and pace. The pace axis is inverted (faster = higher, marked "faster ↑"). Pace has three centred buttons, **Outdoor** (opens first) | Treadmill | All, because treadmill pace is not comparable with outdoor pace. Run type is shown by the point's shape, not colour: filled = outdoor, hollow = treadmill, large with a white ring = race.
+  - **Exercise progress** (top, used most): one exercise chosen from a searchable A–Z list. The best number is large, with how much it went up since the first session (or "Last time …" when it did not). **Weight** (opens first) = the heaviest weight actually lifted in each session, and **Est. 1RM**. Points are mint; a white ring = a new best on that day. The place is written with the point, without a colour. Tap the chart to see the nearest point's date and weight × reps (phones have no hover). Below the chart, **Last 5 sessions** with weight × reps per set ("47.5 kg × 10, 10 · 45 kg × 11"; left/right as "R10/L9"), location and set count; tap a row to open the session. **Right vs left** chart for unilateral exercises, with one plain sentence.
+  - **Weekly overview** (all exercises): muscle map (this week / last week), working sets per week for 12 weeks (tap a week to read it; dashed line = average of the weeks before).
+- **Running** (in running blue): this week's km as the big number next to your usual week, km per week for 12 weeks (tap a week), and pace: dots are single runs, the line is the average. The pace axis is inverted (faster = higher, marked "faster ↑"). Pace has three centred buttons, **Outdoor** (opens first) | Treadmill | All, because treadmill pace is not comparable with outdoor pace. Run type is shown by the point's shape, not colour: filled = outdoor, hollow = treadmill, white ring = race.
 
 Chart axes always use whole numbers with round steps (13, 14 … 18 kg; 0, 10, 20 km; pace in round steps such as 7:00, 7:10, 7:20), so 17.5 kg sits between 17 and 18.
 
 - **Overview**: **1 month** (last 30 days, today included) or **3 months** (last 90 days), each compared with the same number of days just before ("30 Oct – 28 Nov vs 30 Sep – 29 Oct").
-  - *Where you trained*: one bar per period; every session and run with a location counts once (purple Home, orange Gym, red Offshore), with a short label ("Mostly Offshore" when one place has 60% or more, "Offshore and Home" otherwise, "All Gym" when only one).
-  - *Lifting*: done sessions (an active session does not count), working sets of lifts (same as "working sets" on Home), time from start to end (sessions without an end are skipped).
+  - **One big number and one chart**: Sets, Sessions, Time or Km — tap one of the four. The chart adds up day by day: colour = this period, grey = the period before; the end of the line is the big number. The sentence says it in words ("12 more than the 30 days before").
+  - *Muscle groups*: Legs, Back, Chest, Shoulders, Arms, Core — each set counts once, for the group of the exercise's main muscle, counted like the muscle map (core and mobility included; running drills and stretches not). Dot = now, thin mark = before, and the bar between them is the change.
+  - *Where you trained*: the same kind of line for Home, Gym and Offshore; every session, run, ride and swim with a location counts once. The heading is a short label ("Mostly Offshore" when one place has 60% or more, "Offshore and Home" otherwise, "All Gym" when only one).
   - *Running*: runs, km, easy pace = total easy time ÷ total easy km (other run types left out).
-  - *Muscle groups*: Legs, Back, Chest, Shoulders, Arms, Core — each set counts once, for the group of the exercise's main muscle, counted like the muscle map (core and mobility included; running drills and stretches not). Green bar = now, thin mark = before.
+  - Sessions = done sessions (an active session does not count); sets = working sets of lifts (same as Home); time from start to end (sessions without an end are skipped).
   - Changes: up in green (blue for running), down in neutral grey, never red. No radar chart, no total kg.
 
 Body weight lives in **More → Body weight**: chart, quick add, and the list of entries.
@@ -179,7 +185,7 @@ A suggestion, never an obligation: without a program everything works as before;
 - **Data**: the program lives in `meta` (`program`), so it is part of every backup and restore. No network calls.
 
 ## Versions
-Shown at the bottom of More. v2.0 = first full release after the initial build (v1–v9). Small updates: v2.1, v2.2…; a big redesign bumps the major (v3.0 program, v4.0 design).
+Shown at the bottom of More. v2.0 = first full release after the initial build (v1–v9). Small updates: v2.1, v2.2…; a big redesign bumps the major (v3.0 program, v4.0 design, v5.0 design).
 
 ## Tests
 `node tests/run.mjs` before every pull request (see `tests/README.md`). Fake data only.
@@ -211,33 +217,35 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 
 ## Colours
 One meaning per colour, taken from the logo:
-- **Green** (#5fd0a6, the barbell) = lifting, and the app's general accent.
-- **Blue** (#6ea8fe, the run line) = running: the Run button and "km run" on Home, the race countdown, Log a run, Races, and Progress → Running.
-- **Muted purple / amber / terracotta** (#a48fd0 / #d4a35e / #d97c64) = locations (Home / Gym / Offshore), **in charts only** (dots, legends, Where you trained). Lists and headers show the location as plain grey text.
-- **Red** (#f07167) only for delete text (Delete session / run, Remove photo) — never to judge a workout. **Amber** for the backup-due state.
+- **Mint** (#5fd0a6, the barbell) = lifting, and the app's general accent. The lightest mint (#d3f7e8) = a record.
+- **Blue** (#6ea8fe, the run line) = cardio: Run on Home, races, Log cardio, Progress → Running.
+- **White** = now, **grey** = before or not trained.
+- **Locations have no colour** (since v5.0; they were purple, amber and terracotta in charts). The place is always written.
+- **Red** (#f07167) only for deleting — never to judge a workout. **Amber** only for a backup that is due.
 Keep it to these; no new colours for other features.
 
 ## Home screen
-- **Logo** (centred, about 116 px wide) with LIFT RUN JOURNEY underneath, a short rule, the **daily line** (author in small green capitals; Sundays always "No human is limited. — Eliud Kipchoge"), then greeting and date ("Good evening · Fri 18 Dec"). No last-30-days line (removed in v4.0 to keep the top calm).
-- **This week** card: working sets as the big number, a Mon–Sun strip (mint = lifted, blue = ran, biked or swam, half and half = both, grey = rest, today in bold), then "N sessions · X.X km run" (running only) with a lift/cardio key. No bike or swim count here (v4.4).
-- Resume card when a session is in progress. No race countdown on Home (kept clean); it shows on the run summary and in More → Races.
-- **Lift** ("Start a session", mint) and **Run** ("Log a run", dark with a blue arrow) side by side.
-- **Recent**: at most 5 rows — icon tile (mint lift, blue run, bike or swim), title, one short line, and on the right the day ("Today", "Wed", "Sun 13") with the location in grey. "See all" → History.
+- **Top row**: the logo with the name, greeting and date next to it ("Good evening · Friday 18 Dec").
+- **This week**: working sets as the one big number. Under it seven **plates**, Monday to Sunday: mint goes up with the sets of that day, blue goes down with the minutes of cardio (run, bike, swim). Tap a day to read it ("Tuesday · 14 sets · 35 min cardio"). Then "N sessions · X.X km run" (running only). No bike or swim count here (v4.4).
+- After Finish and Done, the big number rolls from the old total to the new one, once.
+- Resume row when a session is in progress. No race countdown on Home (kept clean); it shows on the run summary and in More → Races.
+- **Lift** ("Start a session") and **Run** ("Log a run") side by side, then the **daily line** (Sundays always "No human is limited. — Eliud Kipchoge").
+- **Recent**: at most 5 rows — day on the left, title (see History), place, and the main number on the right. "See all" → History.
 - Tone: positive. No warnings or negative messages on the home screen.
 
-## Design v4.0
-- **Font**: Inter Tight, self-hosted in `fonts/` (upright and italic, SIL Open Font License in `fonts/OFL.txt`), so the CSP stays `default-src 'self'` and nothing loads from the internet.
-- **Surfaces**: background #0a0c0e, cards #121518 with a hairline border, radius 20 (hero cards 24). Text #f2f4f5, muted #9aa3ab, labels #8a939c (small capitals with letter spacing).
-- **Controls**: chips 36 px, selected = mint tint (blue on running screens); segmented controls for History (All / Sessions / Runs) and Progress tabs; inputs 48 px; main buttons 56 px; boxed back button; sheets with a grab handle.
-- **History**: grouped by month ("MARCH · 10 sessions · 30.0 km"), a thin stripe per row (mint session, blue run).
-- **More**: backup card (shield; "Backed up N days ago" or amber "Backup due"; sessions / runs / exercises; Share backup, Save to phone; "Your data lives only on this phone."), then **Your training** (program, exercises, days to the next race and its name, latest body weight) and **Data** (Export for Excel, Import from Hevy, Restore backup) as lists with icon tiles.
+## Design v5.0
+**The logo is the chart.** The barbell plates and the run line of the logo are the drawing language of the whole app: plates for sets and weeks, the line for progress. One big number per screen; space and thin lines instead of boxes.
+- **Font**: Inter Tight upright, self-hosted in `fonts/` (SIL Open Font License in `fonts/OFL.txt`), so the CSP stays `default-src 'self'` and nothing loads from the internet. No italics, no small capitals.
+- **Surfaces**: background #0a0c0e, text #f3f6f6, muted #98a3a9. The logo is drawn in the page (no picture file).
+- **History**: grouped by month with the totals, one small plate per day, then the rows. Three months first; **Show earlier** brings the rest. A session is named after its program day, or after the one or two muscle groups with the most sets ("Back & Chest"); the location is in grey.
+- **More**: the backup state first ("Backed up N days ago", or amber "Backup is N days old" / "Not backed up yet"; Share backup, Save to phone; "Your data lives only on this phone."), then **Your training** and **Data**.
 - **Dialogs**: every confirm/alert is a styled dialog (title, short text, Cancel + action; delete actions in red). Back, Escape or a tap outside cancels.
-- **Motion**: only on the running screens (number slides in, line draws, tiles and bars rise), about 1.5 s, CSS only. Off when the phone asks for reduced motion. Home has no animation.
-- Distances in summaries use one decimal ("9.0 km").
+- **Motion** (CSS only): something moves only when it tells you something — a plate fills, a record rolls from old to new, the bar loads after Finish. Lists and charts draw once when a page opens, not again when you go Back. Off when the phone asks for reduced motion; the numbers then simply stand there.
+- Distances in summaries use one decimal ("9.0 km"); the big distance of a run uses two.
 
 ## Updates and data use
 - Service worker is cache-first: opening the app uses no data except the browser's ~1 KB check of `sw.js`.
-- The full app (~220 KB with the two fonts) downloads again only when `VERSION` in `sw.js` changes.
+- The full app (~180 KB with the font) downloads again only when `VERSION` in `sw.js` changes.
 - A new version reloads the app automatically, except while a session or run is being logged.
 - The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet").
 - Pull-to-refresh is disabled, so pulling the screen down never reloads the app like a web page.

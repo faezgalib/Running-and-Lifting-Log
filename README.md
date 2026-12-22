@@ -10,7 +10,7 @@ Your training data stays on your phone. See [SPEC.md](SPEC.md) for how it works.
 
 ## Backup (important)
 Data lives only in the app on your phone. Clearing Chrome data or losing the phone deletes it.
-- **More → Export backup (.json)** regularly, and keep the file in Google Drive or email it to yourself.
+- **More → Share backup** regularly (Google Drive, email), or **Save to phone** and keep the file somewhere safe.
 - **More → Restore backup** brings it back on any phone.
 - **Export for Excel (.csv)** gives two files (sets, runs) for Power Query / pivot tables.
 

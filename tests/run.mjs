@@ -4,9 +4,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sampleHevyCsv, cardioHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
 import { convertHevy } from '../js/hevy.js';
 import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict, targetHits } from '../js/recommend.js';
@@ -443,6 +443,10 @@ function startServer() {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]);
+    // Like Cloudflare: /index.html redirects to '/', and api/* exists only there. srv.login: undefined = GitHub Pages, 'in' or 'out'.
+    if (p === '/index.html') { res.writeHead(307, { Location: '/' }); res.end(); return; }
+    if (srv.login && p === '/api/me') { res.writeHead(srv.login === 'in' ? 200 : 401, { 'Content-Type': 'application/json' }); res.end('{}'); return; }
+    if (srv.login && p === '/api/login') { srv.login = 'in'; res.writeHead(302, { Location: '/#/more' }); res.end(); return; }
     if (p.endsWith('/')) p += 'index.html';
     const f = path.join(ROOT, p);
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
@@ -451,6 +455,9 @@ function startServer() {
   });
   return new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv)));
 }
+
+// Chrome itself logs api/me answering 401 (login ended) or 404 (no login here). Both are expected; nothing else is let through.
+const loginAnswer = m => m.location().url.endsWith('/api/me') && /status of 40[14]/.test(m.text());
 
 async function browserTests() {
   const { chromium } = loadPlaywright();
@@ -479,7 +486,7 @@ async function browserTests() {
   p.setDefaultTimeout(10000);
   const errors = [];
   p.on('pageerror', e => errors.push(e.message));
-  p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  p.on('console', m => { if (m.type() === 'error' && !loginAnswer(m)) errors.push(m.text()); });
   const dialogs = [];
   p.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
   const offsite = [], fontsLoaded = new Set();
@@ -932,6 +939,35 @@ async function browserTests() {
     await p.click('button[data-act=checkUpdate]'); await p.waitForTimeout(300);
     check('Check for updates while offline says "No internet"', (await p.locator('.toast').allInnerTexts()).some(t => /No internet/.test(t)));
     await ctx.setOffline(false);
+    section('Cloudflare: login and files');
+    {
+      const { default: worker } = await import(pathToFileURL(path.join(ROOT, 'cloud/worker.js')));
+      const call = (p, access, init) => worker.fetch(new Request('https://app.test' + p, init), {}, { access });
+      const as = email => ({ getIdentity: async () => ({ email }) });
+      const me = await call('/api/me', as('Someone@Example.com'));
+      check('api/me: the signed-in email, in lower case, never cached', me.status === 200 && (await me.json()).email === 'someone@example.com' && me.headers.get('Cache-Control') === 'no-store');
+      check('api/me: refused without a checked login, also with a faked header', (await call('/api/me')).status === 403 && (await call('/api/me', undefined, { headers: { 'Cf-Access-Jwt-Assertion': 'x', 'Cf-Access-Authenticated-User-Email': 'a@example.com' } })).status === 403);
+      const back = await call('/api/login', as('a@example.com'));
+      check('api/login leads back into the app; anything else is not found', back.status === 302 && back.headers.get('Location') === '/#/more' && (await call('/api/x', as('a@example.com'))).status === 404 && (await call('/api/me', as('a@example.com'), { method: 'POST' })).status === 404);
+      execFileSync(process.execPath, [path.join(ROOT, 'cloud/build.mjs')]);
+      const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.relative(path.join(ROOT, 'dist'), path.join(d, e.name)).split(path.sep).join('/')]));
+      const site = walk(path.join(ROOT, 'dist')).sort(), want = [...new Set(['index.html', 'sw.js', 'fonts/OFL.txt', 'js/BODY-LICENSE.txt', ...swFiles])].sort();
+      check('the site holds only the app: no tests, SPEC or design files', site.join() === want.join(), site.filter(f => !want.includes(f)).concat(want.filter(f => !site.includes(f))).join());
+      check('no email address in the Cloudflare files', !['wrangler.jsonc', 'cloud/worker.js', 'cloud/build.mjs'].some(f => /[\w.]+@[\w-]+\.\w+/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));
+
+      srv.login = 'out';
+      await p.reload(); await p.waitForSelector('main'); await tab('More');
+      check('login ended: the app still opens, with its data', await p.locator('.bk').count() === 1);
+      await p.evaluate(() => { window.__dlgManual = true; });
+      await p.click('button[data-act=checkUpdate]'); await p.waitForSelector('.dlg');
+      check('login ended: Check for updates offers "Sign in"', /Sign in to update/.test(await p.locator('.dlg').innerText()));
+      await p.click('.dlg button:has-text("Sign in")'); await p.waitForFunction(() => !document.querySelector('.dlg') && document.querySelector('.bk'));
+      check('Sign in goes to the login (not the offline copy) and comes back to More', srv.login === 'in' && p.url().endsWith('/#/more'), p.url());
+      await p.click('button[data-act=checkUpdate]');
+      await p.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /latest version/.test(t.textContent)), null, { timeout: 8000 }).catch(() => {});
+      check('signed in: Check for updates works as before', (await p.locator('.toast').allInnerTexts()).some(t => /latest version/.test(t)));
+      delete srv.login;
+    }
     section('Update keeps existing data (database v1 → v2 adds photos)');
     {
       const c = await browser.newContext(); const q = await c.newPage();

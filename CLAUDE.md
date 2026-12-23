@@ -6,8 +6,9 @@ Read `SPEC.md` first. It holds every product decision made so far. Keep it updat
 - The owner discusses in Indonesian. Reply in Indonesian; keep the app UI in English.
 - Discuss before building larger changes. Small fixes can go straight to a pull request.
 - `main` is protected. Work on a branch, open a pull request, and let the owner merge it. Never try to push to `main` directly.
+- Never put email addresses of invited people or Cloudflare keys in the repo.
 - Never commit training data (Hevy CSV exports, JSON backups). `.gitignore` blocks them; keep it that way.
-- Never add external scripts, analytics, or network calls. The Content-Security-Policy in `index.html` must stay strict.
+- Never add external scripts, analytics, or calls to other hosts. The app may only call `api/` on its own address, for the login and the backup a person switches on. It must keep working offline. The Content-Security-Policy in `index.html` must stay strict.
 - Keep the home screen positive. Safety features (backup reminder, export/restore, persistence) must not be removed.
 
 ## Release checklist

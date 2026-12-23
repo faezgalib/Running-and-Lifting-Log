@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v5.1';
+const APP_VERSION = 'v5.2';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -137,6 +137,14 @@ function ask(message, { title = '', ok = 'OK', cancel = 'Cancel', danger = false
     dlg.answer = answer;
     wrap.querySelector('[data-ok]').focus();
   });
+}
+// On Cloudflare the app sits behind a login (invited emails). True only when that login has ended; on an address
+// without a login (GitHub Pages) there is no api/me, so this is false. The only request the app itself ever makes.
+async function signedOut() {
+  try {
+    const r = await fetch('api/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, redirect: 'manual', cache: 'no-store' });
+    return r.status === 401 || r.type === 'opaqueredirect';
+  } catch (e) { return false; }
 }
 const tell = (message, title = '') => ask(message, { title, cancel: null });
 // Called from popstate: the dialog's history entry is gone, so close it and answer.
@@ -1985,6 +1993,10 @@ const actions = {
     const reg = swReg || (navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null);
     if (!reg) { toast('Updates are not available here.'); return; }
     toast('Checking…');
+    if (await signedOut()) {
+      if (await ask('Your login has ended. The app keeps working and your data stays on this phone. Sign in to get updates.', { title: 'Sign in to update', ok: 'Sign in' })) location.href = 'api/login';
+      return;
+    }
     try { await reg.update(); } catch (e) { toast('No internet. Try again when you\'re online.'); return; }
     if (reg.installing || reg.waiting) { toast('Updating…'); return; }
     toast(`You're on the latest version (${APP_VERSION})`);

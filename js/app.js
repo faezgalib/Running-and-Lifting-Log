@@ -20,7 +20,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v5.0';
+const APP_VERSION = 'v5.1';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -230,7 +230,9 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const LOGO = '<svg viewBox="0 0 352 262" aria-hidden="true"><g fill="var(--accent)"><rect x="30" y="61" width="292" height="32" rx="16"/><rect x="4" y="31" width="28" height="92" rx="12"/><rect x="40" y="4" width="37" height="146" rx="14"/><rect x="275" y="4" width="37" height="146" rx="14"/><rect x="320" y="31" width="28" height="92" rx="12"/></g><path class="zig" d="M14 230 L114 203 L204 247 L338 208" fill="none" stroke="var(--run)" stroke-width="24" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 
 // A number that rolls like an odometer from one value to the next. The label for screen readers is set by the caller.
-function odo(from, to, delay = 0) {
+// Each cell is as wide as its final digit, so the number stands exactly where plain text would.
+// zero: count up from a visible 0 (Home) instead of from nothing.
+function odo(from, to, delay = 0, zero = false) {
   const t = String(to), dp = (t.split('.')[1] || '').length;
   const f = (Math.floor(from * 10 ** dp + 1e-6) / 10 ** dp).toFixed(dp).padStart(t.length, ' ').slice(-t.length);
   const cells = '<i>&nbsp;</i>' + [...'01234567890123456789'].map(d => `<i>${d}</i>`).join('');
@@ -238,9 +240,9 @@ function odo(from, to, delay = 0) {
   return `<span class="odo" aria-hidden="true">${[...t].map((c, k) => {
     if (!/\d/.test(c)) return `<span class="p">${c}</span>`;
     col--;
-    const blank = !/\d/.test(f[k]) || (from === 0 && k < f.length && f.slice(0, k + 1).trim().replace(/[0.]/g, '') === '');
+    const blank = !/\d/.test(f[k]) || (from === 0 && !zero && k < f.length && f.slice(0, k + 1).trim().replace(/[0.]/g, '') === '');
     const start = blank ? 0 : +f[k] + 1, end = +c + 1 + (!blank && +c < +f[k] ? 10 : 0);
-    return `<span class="c"><span class="s" style="transform:translateY(-${(start * 1.2).toFixed(1)}em);transition-delay:${(delay + col * .09).toFixed(2)}s" data-end="${end}">${cells}</span></span>`;
+    return `<span class="c"><span class="gz">${c}</span><span class="s" style="transform:translateY(-${(start * 1.2).toFixed(1)}em);transition-delay:${(delay + col * .09).toFixed(2)}s" data-end="${end}">${cells}</span></span>`;
   }).join('')}</span>`;
 }
 // Rolls only on the first drawing of a page; plain digits otherwise.
@@ -302,7 +304,10 @@ function render(fn = current?.fn, args = current?.args || [], first = false) {
   FR = first || !!ui.fresh; ui.fresh = false;
   const cls = [FR ? 'fresh' : '', first ? 'page' : '', ui.sheetIn ? 'sheetin' : ''].filter(Boolean).join(' ');
   ui.sheetIn = false;
-  $app().innerHTML = `<main class="${cls}">${fn(...args)}</main>${nav(fn.tab || '')}`;
+  // Pages with one job and one button (Plan, a new log, the summaries) have no tab bar: the button takes its place.
+  const solo = !!fn.solo?.(...args);
+  $app().className = solo ? 'solo' : '';
+  $app().innerHTML = `<main class="${cls}">${fn(...args)}</main>${solo ? '' : nav(fn.tab || '')}`;
   if (fn.after) fn.after(...args);
   roll();
 }
@@ -366,6 +371,16 @@ function nav(tab) {
 // ---------- HOME ----------
 const dayCardio = iso => [...S.runs, ...S.activities].filter(x => x.date.slice(0, 10) === iso).reduce((a, x) => a + (x.durSec || 0) / 60, 0);
 const setsIn = ses => ses.reduce((a, s) => a + s.entries.reduce((b, e) => b + (isLift(exById(e.exId)) ? workingSets(e, exById(e.exId)).length : 0), 0), 0);
+// After Finish, Home counts up from the week's sets before that session, once. Kept on the phone until Home has shown it,
+// because Android may close the app between Finish and Home. Only a nicety: without storage Home shows the plain number.
+const ROLL = 'lrj-roll';
+function saveRoll(wk, from) { try { localStorage.setItem(ROLL, JSON.stringify({ wk, from })); } catch (e) { /* no storage */ } }
+function takeRoll(wk, now) {
+  try {
+    const r = JSON.parse(localStorage.getItem(ROLL)); localStorage.removeItem(ROLL);
+    return r && r.wk === wk && r.from >= 0 && r.from < now ? r.from : null;
+  } catch (e) { return null; }
+}
 routes[''] = function home() {
   const act = activeSession();
   const wk = weekKey(nowIso());
@@ -383,11 +398,11 @@ routes[''] = function home() {
   const sel = days.find(d => d.iso === ui.homeDay);
   const [quote, author] = dailyLine().split(' — ');
   const d = new Date();
-  const roll0 = FR && ui.rollFrom != null ? ui.rollFrom : null; ui.rollFrom = null;
+  const roll0 = FR ? takeRoll(wk, wkSets) : null;
   return `
   <div class="brandrow">${LOGO}<div><b>Lift Run Journey</b><span>${greeting()} · ${DAYS_FULL[d.getDay()]} ${d.getDate()} ${MON3[d.getMonth()]}</span></div></div>
   <section class="week">
-    <span class="hero-n" aria-label="${wkSets}">${roll0 != null ? odo(roll0, wkSets, .35) : wkSets}</span>
+    <span class="hero-n ${roll0 != null ? 'counting' : ''}" aria-label="${wkSets}">${roll0 != null ? odo(roll0, wkSets, .6, true) : wkSets}</span>
     <p class="hero-l">working set${wkSets === 1 ? '' : 's'} this week</p>
     ${plates(days.map(x => ({ u: x.sets / maxS, d: x.min / maxM, label: x.letter, cls: `${x.iso === todayIso ? 'today' : ''} ${sel === x ? 'on' : ''}`, attr: `data-act="homeDay" data-i="${x.iso}" aria-label="${DAY3[parseLocal(x.iso).getDay()]}: ${x.sets} sets, ${Math.round(x.min)} min cardio"` })), { cls: sel ? 'pick' : '' })}
     <div class="weekline">${sel ? `<span><b>${DAYS_FULL[parseLocal(sel.iso).getDay()]}</b></span>${sel.sets ? `<span><i style="background:var(--accent)"></i>${plural(sel.sets, 'set')}</span>` : ''}${sel.min ? `<span><i style="background:var(--run)"></i>${Math.round(sel.min)} min cardio</span>` : ''}${!sel.sets && !sel.min ? `<span>${sel.iso > todayIso ? 'Still ahead' : 'Rest'}</span>` : ''}`
@@ -531,6 +546,7 @@ routes.plan = function plan() {
   <div class="sticky"><button class="btn primary wide" data-act="startSession" ${ready ? '' : 'disabled'}>${!draft.location ? 'Pick a location to start' : draft.exIds.length ? 'Start session' : 'Add an exercise to start'}</button></div>
   ${pickerHtml()}${histHtml()}${daySheetHtml()}`;
 };
+routes.plan.solo = () => true;
 
 // A target in two parts: the weight (read first) and the reps.
 function targetParts(rec, ex) {
@@ -823,7 +839,7 @@ routes.session = function session(id) {
   }).join('');
   const sub = [fmtTime(s.start), !just && dur >= 60 ? `${Math.round(dur / 60)} min` : '', s.sleep != null ? `sleep ${sleepTxt(s.sleep)} h` : '', s.source === 'hevy' ? 'imported from Hevy' : ''].filter(Boolean).join(' · ');
   return `
-  ${just ? `<header class="top"><button class="back" data-act="back" data-h="#/history" aria-label="Close">${icon('x', 24, 2)}</button></header>${ackHtml(s, dur)}`
+  ${just ? `<header class="top x"><button class="back" data-act="back" data-h="#/history" aria-label="Close">${icon('x', 24, 2)}</button></header>${ackHtml(s, dur)}`
     : `${headSub(fmtDate(s.start).replace(/ \d{4}$/, y => (y.trim() === String(new Date().getFullYear()) ? '' : y)), '#/history', sub)}<div class="sbar">${barbell(sessionPlates(s).list, 'md')}</div>${pbList(s)}`}
   ${musclesCard([s], 'Muscles worked', [1, 2, 3], 'sets this session')}
   ${just ? `${photoBlock(s.id)}<div class="actions"><button class="btn ghost" data-act="seeSession">See session</button></div><div class="sticky"><button class="btn primary wide" data-act="runDone">Done</button></div>${photoViewer()}` : `
@@ -834,6 +850,7 @@ routes.session = function session(id) {
   <div class="sessactions"><button class="btn wide" data-act="goto" data-h="#/workout/${s.id}">Edit sets</button><button class="dellink" data-act="delSession" data-id="${s.id}">Delete session</button></div>
   ${histHtml()}${photoViewer()}`}`;
 };
+routes.session.solo = id => ui.justFinished === id;
 
 // ---------- optional photo (one per session or run; a small extra, never the main thing) ----------
 const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
@@ -1012,6 +1029,7 @@ routes.run = function run(id) {
   ${isNew ? '' : `<div class="sessactions"><button class="dellink" data-act="delRun" data-id="${r.id}">Delete run</button></div>`}
   </div>${isNew ? '' : photoViewer()}`;
 };
+routes.run.solo = id => id === 'new';
 
 // Run · Bike · Swim, on a new entry only (an entry keeps its sport once saved).
 const sportSeg = r => `<div class="sportseg">${seg('rsport', [['run', 'Run'], ['bike', 'Bike'], ['swim', 'Swim']], r.sport || 'run')}</div>`;
@@ -1105,7 +1123,7 @@ routes.rundone = function rundone(id) {
   if (r.rpe) tiles.push(tile(r.rpe, '/10', 'effort'));
   const dist = r.distKm.toFixed(2);
   return `<div class="run-theme rundone">
-  <header class="top"><button class="back" data-act="back" data-h="#/" aria-label="Close">${icon('x', 24, 2)}</button></header>
+  <header class="top x"><button class="back" data-act="back" data-h="#/" aria-label="Close">${icon('x', 24, 2)}</button></header>
   <div class="runhero">
     <div class="rhero"><div class="cap"><span>${esc(runCap(r))}${name ? ` · ${name}` : ''}</span><span>${runWhen(r.date)}</span></div>
     <div class="hero-n" aria-label="${dist} km">${rollNum(0, dist, .2)}<small>km</small></div>
@@ -1117,8 +1135,9 @@ routes.rundone = function rundone(id) {
   <section class="weekrun"><h2>${fmtKm(wkKm)} km this week <span class="small">${monName} ${fmtKm(monKm)} km</span></h2>${plates(days.map((d, i) => ({ u: perDay[i] / maxD, label: 'MTWTFSS'[i], cls: d === today ? 'today' : '' })))}</section>
   ${race ? `<div class="race"><div class="big">${daysBetween(today, race.date)}</div><div><b>days to ${esc(race.name)}</b><span>${fmtDate(race.date)} · ${race.distKm} km</span></div></div>` : ''}
   ${photoBlock(r.id)}
-  <div class="actions"><button class="btn primary wide" data-act="runDone">Done</button></div></div>${photoViewer()}`;
+  <div class="sticky"><button class="btn primary wide" data-act="runDone">Done</button></div></div>${photoViewer()}`;
 };
+routes.rundone.solo = () => true;
 
 // ---------- PROGRESS → OVERVIEW (this period vs the one before) ----------
 function overviewHtml() {
@@ -1637,7 +1656,7 @@ routes.body = function body() {
   ${list.length ? `<div class="phero"><span class="hero-n m">${fmtKg(list[0].kg)}<small>kg</small></span><p class="hero-l">${fmtDate(list[0].date)}${list.length > 1 ? `. ${bwSay(list)}` : ''}</p></div>${lineChart([{ name: 'kg', color: 'var(--accent)', points: pts }], { yLabel: 'kg', hint: '' })}` : ''}
   <section class="card form"><div class="grid2"><div><label>Date</label><input id="bwDate" type="date" value="${today()}"></div><div><label>kg</label><input id="bwKg" inputmode="decimal" placeholder="71.5"></div></div>
   <div class="actions"><button class="btn primary" data-act="saveBw">Add weight</button></div></section>
-  <div class="list">${list.map(b => `<div class="row"><span>${fmtDate(b.date)}</span><span><b>${b.kg} kg</b> <button class="icon bare" data-act="delBw" data-id="${b.id}" aria-label="Delete">${XX}</button></span></div>`).join('')}</div>`;
+  <div class="list">${list.map(b => `<div class="row"><span>${fmtDate(b.date)}</span><span class="bwv"><b>${b.kg} kg</b><button class="icon bare" data-act="delBw" data-id="${b.id}" aria-label="Delete">${XX}</button></span></div>`).join('')}</div>`;
 };
 routes.body.tab = 'more';
 
@@ -1920,7 +1939,7 @@ const actions = {
     ui.justFinished = s.id;
     ui.finishNote = msg;
     // Home rolls from the week's sets before this session to the new total, once, the next time it opens.
-    const wk = weekKey(nowIso()); if (weekKey(s.start) === wk) ui.rollFrom = setsIn(doneSessions().filter(x => x.id !== s.id && weekKey(x.start) === wk));
+    const wk = weekKey(nowIso()); if (weekKey(s.start) === wk) saveRoll(wk, setsIn(doneSessions().filter(x => x.id !== s.id && weekKey(x.start) === wk)));
     goReplace(`#/session/${s.id}`);
   },
   saveEdit: el => {

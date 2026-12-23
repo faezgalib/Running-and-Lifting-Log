@@ -1236,6 +1236,16 @@ async function browserTests() {
       await q.click('[data-name=mview][data-val=front]');
       check('the side you choose wins', await q.locator('[data-name=mview].on').innerText() === 'Front');
       check('Finish page fits a 360 px phone', await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const lay = () => q.evaluate(() => { scrollTo(0, 0); const b = document.querySelector('.sticky .btn')?.getBoundingClientRect(); return { tabs: document.querySelectorAll('.tabbar').length, gap: b ? Math.round(innerHeight - b.bottom) : null, x: Math.round(document.querySelector('.back svg').getBoundingClientRect().left) }; });
+      const fin = await lay();
+      check('Finish page: no tab bar, Done sits alone at the bottom', fin.tabs === 0 && fin.gap >= 10 && fin.gap <= 24, JSON.stringify(fin));
+      check('big numbers start at the left edge, also when they begin with a 1, and stand like plain text after the roll', await q.evaluate(async () => {
+        const v = document.querySelector('.pb1 .v'), base = document.querySelector('.pb1 .n').getBoundingClientRect().left;
+        v.innerHTML = '<span id="t">12</span>'; const plain = document.getElementById('t').getBoundingClientRect().width;
+        v.innerHTML = '<span class="odo">' + [...'12'].map(c => `<span class="c"><span class="gz">${c}</span><span class="s"><i>${c}</i></span></span>`).join('') + '</span>';
+        const g = [...v.querySelectorAll('.gz')].map(e => e.getBoundingClientRect());
+        return Math.abs(g[0].left - base) < 1 && Math.abs(g[1].right - g[0].left - plain) < 1.5;
+      }));
       await q.click('button[data-act=runDone]'); await q.waitForSelector('.week');
       const wkN = await q.locator('.week .hero-n').getAttribute('aria-label');
       check('Home after Finish: the number rolls to the new total, once', await q.locator('.week .odo').count() === 1 && +wkN >= 5);
@@ -1249,6 +1259,19 @@ async function browserTests() {
       check('"Reduce motion": nothing animates, and the number is right', await q.evaluate(() => document.getAnimations().length === 0) && await q.locator('.week .hero-n').getAttribute('aria-label') === String(+wkN + 2), await q.locator('.week .hero-n').getAttribute('aria-label'));
       await start(BP); await type(0, 0, 14, 5); await tick(0, 0); line = await ackOf();
       check('no record → a kind line without a claim', /^(Done\. Every session counts\.|You nailed it\.)$/.test(line) && await q.locator('.pb1').count() === 0, line);
+      await q.click('[data-act=runDone]'); await q.waitForSelector('.week');
+      // Finish, then Android closes the app before Home was seen: the next opening still counts up, once, from a visible 0.
+      await q.evaluate(() => localStorage.setItem('lrj-roll', JSON.stringify({ wk: 'old week', from: 0 }))); await q.reload(); await q.waitForSelector('.week');
+      check('Home does not count up for another week', await q.locator('.week .odo').count() === 0);
+      await start(BP); await type(0, 0, 14, 8); await tick(0, 0); await q.click('.shead [data-act=finish]'); await q.waitForSelector('.done1');
+      const q2 = await c.newPage(); await q.close(); await q2.goto(URL); await q2.waitForSelector('.week');
+      check('app closed after Finish: Home still counts up, in mint', await q2.locator('.week .hero-n.counting .odo').count() === 1);
+      await q2.reload(); await q2.waitForSelector('.week');
+      check('and only once', await q2.locator('.week .odo').count() === 0);
+      for (const [h, bare] of [['#/plan', true], ['#/run/new', true], ['#/history', false], ['#/program', false]]) { await q2.goto(URL + h); await q2.waitForTimeout(80); check(`${h}: ${bare ? 'its button instead of the tab bar' : 'tab bar'}`, (await q2.locator('.tabbar').count() === 0) === bare && (await q2.locator('.sticky').count() === 1) === bare); }
+      const small = [];
+      for (const h of ['#/', '#/history', '#/progress', '#/more', '#/plan', '#/run/new']) { await q2.goto(URL + h); await q2.waitForTimeout(80); small.push(...await q2.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !e.closest('.hero-n,svg')).map(e => getComputedStyle(e).fontSize).filter(f => parseFloat(f) < 12 || !Number.isInteger(parseFloat(f))))); }
+      check('text is never smaller than 12 px and always a whole size', small.length === 0, [...new Set(small)].join());
       await c.close();
     }
     check('no console errors', errors.length === 0, errors.join(' | '));

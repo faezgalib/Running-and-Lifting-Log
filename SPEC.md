@@ -227,7 +227,7 @@ Keep it to these; no new colours for other features.
 ## Home screen
 - **Top row**: the logo with the name, greeting and date next to it ("Good evening · Friday 18 Dec").
 - **This week**: working sets as the one big number. Under it seven **plates**, Monday to Sunday: mint goes up with the sets of that day, blue goes down with the minutes of cardio (run, bike, swim). Tap a day to read it ("Tuesday · 14 sets · 35 min cardio"). Then "N sessions · X.X km run" (running only). No bike or swim count here (v4.4).
-- After Finish and Done, the big number rolls from the old total to the new one, once.
+- After Finish, the big number counts up from the old total to the new one, once: it waits a moment, takes about 1.5 s and is mint while it counts (v5.1; it was over in about a second and easy to miss). A week that starts at 0 counts from a visible 0. It still happens when Android closed the app between Finish and Home (kept in `localStorage`, not in the backup).
 - Resume row when a session is in progress. No race countdown on Home (kept clean); it shows on the run summary and in More → Races.
 - **Lift** ("Start a session") and **Run** ("Log a run") side by side, then the **daily line** (Sundays always "No human is limited. — Eliud Kipchoge").
 - **Recent**: at most 5 rows — day on the left, title (see History), place, and the main number on the right. "See all" → History.
@@ -241,6 +241,8 @@ Keep it to these; no new colours for other features.
 - **More**: the backup state first ("Backed up N days ago", or amber "Backup is N days old" / "Not backed up yet"; Share backup, Save to phone; "Your data lives only on this phone."), then **Your training** and **Data**.
 - **Dialogs**: every confirm/alert is a styled dialog (title, short text, Cancel + action; delete actions in red). Back, Escape or a tap outside cancels.
 - **Motion** (CSS only): something moves only when it tells you something — a plate fills, a record rolls from old to new, the bar loads after Finish. Lists and charts draw once when a page opens, not again when you go Back. Off when the phone asks for reduced motion; the numbers then simply stand there.
+- **One layer at the bottom** (v5.1): pages with one job and one button (Plan, a new cardio entry, the page after Finish, the run summary) have no tab bar; the button takes its place and the page fades out above it. ×, Back and the button lead out. The session itself keeps the tab bar.
+- **Numbers**: equal-width digits only where numbers stand in columns (sets, tables, lists); big numbers use natural widths, so a 1 leaves no gap. Text is never smaller than 12 px, always a whole size.
 - Distances in summaries use one decimal ("9.0 km"); the big distance of a run uses two.
 
 ## Updates and data use

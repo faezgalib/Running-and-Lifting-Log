@@ -265,6 +265,10 @@ How it is built: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the
 ## Security
 - Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts. The only request the app makes itself is to `api/` on its own address (v5.2: `api/me`, when Check for updates is tapped).
 - `main` is protected by the `protect-main` ruleset (no deletion, no force push, pull request required).
+- A backup is checked before it is offered (`checkBackup`): ids, dates, numbers and photos must be what they claim to be. A file that fails is refused and nothing changes. Restore replaces everything in one step; if any part fails, all old data stays (v5.2; before, a damaged file could erase data).
+- Everything that comes from stored data goes through `esc()` before it is drawn, ids and numbers too. The tests put HTML in every field and open every page.
+- On Cloudflare the same Content-Security-Policy is also sent as a header, with `frame-ancestors 'none'` and a few more (`dist/_headers`, written by `cloud/build.mjs`).
+- The app has no packages. The one tool that puts it on Cloudflare (`wrangler`) is locked to one version with fingerprints in `package-lock.json`, and install scripts are off (`.npmrc`). Choose a version that has been out for about two weeks; update it on purpose, never automatically.
 - Owner account uses 2FA. Changes reach the phone only after the owner merges a pull request.
 
 ## Tech

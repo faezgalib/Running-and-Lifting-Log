@@ -1,0 +1,9 @@
+{
+  "name": "lift-run-journey",
+  "private": true,
+  "type": "module",
+  "description": "Only for putting the site on Cloudflare. The app itself uses no packages.",
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

@@ -5,3 +5,4 @@ lift-run-journey-backup-*.json
 # Cloudflare build output
 dist/
 .wrangler/
+node_modules/

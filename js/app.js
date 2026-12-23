@@ -1,6 +1,6 @@
 import { db, STORES, requestPersistence } from './db.js';
 import {
-  uid, esc, isoDate, isoDateTime, parseLocal, fmtDate, fmtShort, fmtTime, fmtDur, parseDur, parseRest, fmtPace,
+  uid, esc, checkBackup, isoDate, isoDateTime, parseLocal, fmtDate, fmtShort, fmtTime, fmtDur, parseDur, parseRest, fmtPace,
   num, fmtKg, e1rm, daysBetween, downloadFile, toCSV,
 } from './util.js';
 import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44, ALIASES } from './seed.js';
@@ -161,7 +161,7 @@ const activeSession = () => S.sessions.find(s => s.status === 'active');
 // Deload sessions are lighter on purpose: they never feed targets, personal bests or verdicts.
 const recSessions = () => S.sessions.filter(s => !s.program?.deload);
 // Location: plain grey text everywhere. Places have no colour of their own.
-const locBadge = l => (l ? `<span class="badge">${l}</span>` : '');
+const locBadge = l => (l ? `<span class="badge">${esc(l)}</span>` : '');
 // Line icons (24×24, stroke). One set for the whole app.
 const ICONS = {
   back: 'M15 6l-6 6 6 6', chev: 'M9 6l6 6-6 6', check: 'M5 12.5l4.5 4.5L19 7', arrow: 'M5 12h14M13 6l6 6-6 6',
@@ -192,7 +192,7 @@ const actTitle = a => (a.sport === 'bike' ? (a.setting ? `${a.setting} bike` : '
 const fmtM = m => Math.round(m).toLocaleString('en-US');
 const actDist = a => (!(a.dist > 0) ? '' : a.sport === 'swim' ? `${fmtM(a.dist)} m` : `${+a.dist.toFixed(1)} km`);
 const actRate = a => (!(a.dist > 0 && a.durSec > 0) ? '' : a.sport === 'swim' ? `${fmtDur(Math.round(a.durSec / (a.dist / 100)))} /100 m` : `${(a.dist / (a.durSec / 3600)).toFixed(1)} km/h`);
-const chips = (name, opts, val) => `<div class="chips">${opts.map(([v, label]) => `<button class="chip ${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${name}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
+const chips = (name, opts, val) => `<div class="chips">${opts.map(([v, label]) => `<button class="chip ${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${esc(name)}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
 const weekKey = iso => { const d = parseLocal(iso); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return isoDate(d); };
 const isLift = ex => ex && ex.kind === 'lift';
 const unitW = ex => (ex.load === 'total' ? 'kg total' : 'kg');
@@ -207,25 +207,27 @@ function fmtTarget(rec, ex) {
   return `${rec.sets} × ${rec.reps}${side}${w}`;
 }
 
+// Returns HTML; the values in it are escaped here.
 function fmtSet(s, ex) {
-  const side = (l, r, u) => (l != null || r != null ? `R ${r ?? '–'}${u} · L ${l ?? '–'}${u}` : null);
+  const side = (l, r, u) => (l != null || r != null ? `R ${esc(r ?? '–')}${u} · L ${esc(l ?? '–')}${u}` : null);
   let out;
-  if (ex.format === 'hold') out = (sides(ex) && side(s.secL, s.secR, 's')) || `${s.sec ?? '–'}s`;
-  else if (ex.format === 'dist') out = `${s.m ?? '–'} m`;
+  if (ex.format === 'hold') out = (sides(ex) && side(s.secL, s.secR, 's')) || `${esc(s.sec ?? '–')}s`;
+  else if (ex.format === 'dist') out = `${esc(s.m ?? '–')} m`;
   else {
-    const reps = (sides(ex) && side(s.rL, s.rR, '')) || `${s.r ?? '–'}`;
+    const reps = (sides(ex) && side(s.rL, s.rR, '')) || `${esc(s.r ?? '–')}`;
     out = ex.format === 'wr' && s.w != null ? `${fmtKg(s.w)} × ${reps}` : `${reps} reps`;
   }
-  const dropReps = d => (d.rL != null || d.rR != null ? `R${d.rR ?? '–'}/L${d.rL ?? '–'}` : `${d.r ?? '–'}`);
+  const dropReps = d => (d.rL != null || d.rR != null ? `R${esc(d.rR ?? '–')}/L${esc(d.rL ?? '–')}` : `${esc(d.r ?? '–')}`);
   if (s.drop && s.drop.length) out += ` <span class="muted">→ ${s.drop.map(d => `${fmtKg(d.w)}×${dropReps(d)}`).join(' → ')}</span>`;
   return out;
 }
 
-const exName = ex => `<button class="exname" data-act="showHist" data-id="${ex.id}">${esc(ex.name)}</button>`;
+const exName = ex => `<button class="exname" data-act="showHist" data-id="${esc(ex.id)}">${esc(ex.name)}</button>`;
 
+// HTML too, like fmtSet.
 function lastText(last, ex) {
   if (!last) return 'No history yet.';
-  return `Last (${fmtShort(last.date)}, ${last.location}): ${last.sets.map(s => fmtSet(s, ex)).join(', ')}`;
+  return `Last (${fmtShort(last.date)}, ${esc(last.location)}): ${last.sets.map(s => fmtSet(s, ex)).join(', ')}`;
 }
 
 // ---------- shared pieces ----------
@@ -416,7 +418,7 @@ routes[''] = function home() {
     <div class="weekline">${sel ? `<span><b>${DAYS_FULL[parseLocal(sel.iso).getDay()]}</b></span>${sel.sets ? `<span><i style="background:var(--accent)"></i>${plural(sel.sets, 'set')}</span>` : ''}${sel.min ? `<span><i style="background:var(--run)"></i>${Math.round(sel.min)} min cardio</span>` : ''}${!sel.sets && !sel.min ? `<span>${sel.iso > todayIso ? 'Still ahead' : 'Rest'}</span>` : ''}`
     : `<span><i style="background:var(--accent)"></i><b>${wkSess.length}</b> session${wkSess.length === 1 ? '' : 's'}</span><span><i style="background:var(--run)"></i><b>${fmtKm(km)}</b> km run</span>`}</div>
   </section>
-  ${act ? `<a class="resume" href="#/workout/${act.id}"><div><b>Session in progress</b><span>${act.location ? `${act.location} · ` : ''}started ${fmtTime(act.start)}</span></div><span class="go">Resume</span></a>` : ''}
+  ${act ? `<a class="resume" href="#/workout/${esc(act.id)}"><div><b>Session in progress</b><span>${act.location ? `${esc(act.location)} · ` : ''}started ${fmtTime(act.start)}</span></div><span class="go">Resume</span></a>` : ''}
   <div class="cta">
     <button class="l" data-act="newPlan"><b>Lift</b><span>Start a session</span></button>
     <button class="r" data-act="goto" data-h="#/run/new"><b>Run</b><span>Log a run</span></button>
@@ -462,9 +464,9 @@ function sessionTitle(s) {
 function logRow({ s, r, a }) {
   const iso = s ? s.start : (r || a).date, d = parseLocal(iso), isToday = iso.slice(0, 10) === today();
   const day = `<div class="day"><b>${d.getDate()}</b><span>${isToday ? 'Today' : DAY3[d.getDay()]}</span></div>`;
-  const row = (href, cls, title, sub, val, small) => `<a class="rr ${cls}" href="${href}">${day}<div class="t"><b>${title}</b><span>${sub}</span></div><div class="val"><b>${val}</b><span>${small || '&nbsp;'}</span></div></a>`;
+  const row = (href, cls, title, sub, val, small) => `<a class="rr ${cls}" href="${esc(href)}">${day}<div class="t"><b>${title}</b><span>${esc(sub)}</span></div><div class="val"><b>${esc(val)}</b><span>${esc(small) || '&nbsp;'}</span></div></a>`;
   if (a) return row(`#/run/${a.id}`, 'r', esc(actTitle(a)), [a.location, a.dist && a.durSec ? fmtDur(a.durSec) : ''].filter(Boolean).join(' · '), actDist(a) || fmtDur(a.durSec), actRate(a));
-  if (r) return row(`#/run/${r.id}`, 'r', `${r.type === 'Race' && r.raceName ? esc(r.raceName) : `${r.type} run`}${camMark(r.id)}`, [r.location, fmtDur(r.durSec)].filter(Boolean).join(' · '), `${r.distKm} km`, r.type === 'Race' ? fmtDur(r.durSec) : fmtPace(r.durSec, r.distKm));
+  if (r) return row(`#/run/${r.id}`, 'r', `${r.type === 'Race' && r.raceName ? esc(r.raceName) : `${esc(r.type)} run`}${camMark(r.id)}`, [r.location, fmtDur(r.durSec)].filter(Boolean).join(' · '), `${r.distKm} km`, r.type === 'Race' ? fmtDur(r.durSec) : fmtPace(r.durSec, r.distKm));
   const n = s.entries.length, sets = s.entries.reduce((x, e) => x + e.sets.length, 0);
   const mins = s.end ? Math.round((parseLocal(s.end) - parseLocal(s.start)) / 6e4) : 0;
   return row(`#/session/${s.id}`, '', `${esc(sessionTitle(s))}${camMark(s.id)}`, [s.location, plural(n, 'exercise')].filter(Boolean).join(' · '), plural(sets, 'set'), mins > 0 ? `${mins} min` : '');
@@ -487,7 +489,7 @@ function backupDue() {
 }
 
 // A segmented control (one choice). Same data-act as chips, so the existing handler applies.
-const seg = (name, opts, val) => `<div class="seg">${opts.map(([v, label]) => `<button class="${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${name}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
+const seg = (name, opts, val) => `<div class="seg">${opts.map(([v, label]) => `<button class="${String(v) === String(val) ? 'on' : ''}" data-act="chip" data-name="${esc(name)}" data-val="${esc(v)}">${esc(label)}</button>`).join('')}</div>`;
 
 // History by month: the totals, one small plate per day, then the rows.
 // Three months at a time, so the page stays quick after years of training.
@@ -533,8 +535,8 @@ routes.plan = function plan() {
     const why = ui.openWhy['p' + id], t = targetParts(rec, ex), isRec = rec.kind === 'rec';
     return `<div class="ex2">
       <div class="h">${exName(ex)}<span class="kg">${t.kg}</span></div>
-      <div class="m"><span>${isRec ? t.reps : esc(rec.kind === 'last' ? lastText(rec.last, ex) : 'First time: find a comfortable weight.')}</span>${isRec ? `<button class="link" data-act="why" data-k="p${id}">${why ? 'Hide' : 'Why?'}</button>` : ''}</div>
-      ${isRec && why ? `<ul class="why">${rec.reasons.map(r => `<li>${esc(r)}</li>`).join('')}<li class="muted">${esc(lastText({ date: rec.base.date, location: rec.base.location, sets: rec.base.sets }, ex)).replace(/&lt;.*?&gt;/g, '')}</li></ul>` : ''}
+      <div class="m"><span>${isRec ? t.reps : rec.kind === 'last' ? lastText(rec.last, ex) : 'First time: find a comfortable weight.'}</span>${isRec ? `<button class="link" data-act="why" data-k="p${esc(id)}">${why ? 'Hide' : 'Why?'}</button>` : ''}</div>
+      ${isRec && why ? `<ul class="why">${rec.reasons.map(r => `<li>${esc(r)}</li>`).join('')}<li class="muted">${lastText({ date: rec.base.date, location: rec.base.location, sets: rec.base.sets }, ex)}</li></ul>` : ''}
       ${edit ? `<div class="tools"><button class="icon" data-act="mv" data-i="${i}" data-d="-1" aria-label="Move up">${UP}</button><button class="icon" data-act="mv" data-i="${i}" data-d="1" aria-label="Move down">${DOWN}</button><button class="icon" data-act="rmPlan" data-i="${i}" aria-label="Remove">${XX}</button></div>` : ''}
     </div>`;
   }).join('');
@@ -549,7 +551,7 @@ routes.plan = function plan() {
   ${list || '<p class="muted">Add what you plan to do today, in order.</p>'}
   <div class="actions">
     <button class="btn" data-act="openPicker" data-mode="plan">Add exercise</button>
-    ${lastSame && !draft.exIds.length ? `<button class="btn ghost" data-act="copyLast" data-id="${lastSame.id}">Copy last ${draft.location} session</button>` : ''}
+    ${lastSame && !draft.exIds.length ? `<button class="btn ghost" data-act="copyLast" data-id="${esc(lastSame.id)}">Copy last ${draft.location} session</button>` : ''}
   </div>
   <div class="sticky"><button class="btn primary wide" data-act="startSession" ${ready ? '' : 'disabled'}>${!draft.location ? 'Pick a location to start' : draft.exIds.length ? 'Start session' : 'Add an exercise to start'}</button></div>
   ${pickerHtml()}${histHtml()}${daySheetHtml()}`;
@@ -587,7 +589,7 @@ function pickerHtml() {
   const recentIds = new Set(recent.map(e => e.id));
   const az = arr => [...arr].sort((a, b) => a.name.localeCompare(b.name));
   const byKind = k => az(list.filter(e => e.kind === k && !recentIds.has(e.id)));
-  const item = (e, why = '') => `<button class="pick ${selected.has(e.id) ? 'on' : ''}" data-act="pick" data-id="${e.id}"><span>${esc(e.name)}</span><span class="muted small">${why ? esc(why) : prog ? `${counts[e.id] || 0} sessions` : lastUsed[e.id] ? fmtShort(lastUsed[e.id]) : e.group}</span></button>`;
+  const item = (e, why = '') => `<button class="pick ${selected.has(e.id) ? 'on' : ''}" data-act="pick" data-id="${esc(e.id)}"><span>${esc(e.name)}</span><span class="muted small">${why ? esc(why) : prog ? `${counts[e.id] || 0} sessions` : lastUsed[e.id] ? fmtShort(lastUsed[e.id]) : esc(e.group)}</span></button>`;
   const dym = suggestions.length ? `<h3 class="dym">Did you mean</h3>${suggestions.map(x => item(x.ex, x.why)).join('')}` : '';
   const block = (title, arr, cls = '') => (arr.length ? `<h3 class="${cls}">${title}</h3>${arr.map(e => item(e)).join('')}` : '');
   return `<div class="modal" data-act="closePicker"><div class="sheet" data-act="noop">
@@ -615,7 +617,7 @@ function histHtml() {
     const b = entryBest(e, ex);
     if (!b) return null;
     const y = ex.format === 'wr' && b.w ? +e1rm(b.w, b.r).toFixed(1) : b.r;
-    return { x: parseLocal(s.start), y, label: `<b>${fmtKg(+y.toFixed(1))} ${ex.format === 'wr' ? unitW(ex) : ''}</b> · ${fmtShort(s.start)} · ${s.location || ''}` };
+    return { x: parseLocal(s.start), y, label: `<b>${fmtKg(+y.toFixed(1))} ${ex.format === 'wr' ? unitW(ex) : ''}</b> · ${fmtShort(s.start)} · ${esc(s.location || '')}` };
   }).filter(Boolean);
   const list = rows.map(({ s, e }) => {
     const b = isLift(ex) ? entryBest(e, ex) : null;
@@ -623,7 +625,7 @@ function histHtml() {
     const rir = [...e.sets].reverse().find(x => x.rir != null);
     return `<div class="hrow"><div class="hhead"><b>${fmtDate(s.start)}</b>${locBadge(s.location)}</div>
       <div class="small">${e.sets.map(x => fmtSet(x, ex)).join(' · ')}</div>
-      <div class="hmeta">${est}${rir ? `<span class="muted small">${rir.rir === 3 ? '3+' : rir.rir} left</span>` : ''}</div></div>`;
+      <div class="hmeta">${est}${rir ? `<span class="muted small">${rir.rir === 3 ? '3+' : esc(rir.rir)} left</span>` : ''}</div></div>`;
   }).join('');
   const tab = ui.histTab === 'history' ? 'history' : 'records';
   const seg = `<div class="seg">${[['records', 'Records'], ['history', 'History']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="histTab" data-k="${k}">${l}</button>`).join('')}</div>`;
@@ -635,7 +637,7 @@ function histHtml() {
       ${pts.length > 1 ? lineChart([{ name: ex.name, color: 'var(--accent)', points: pts }], { yLabel: ex.format === 'wr' ? 'est. 1RM' : 'best reps', height: 160, hint: ex.format === 'wr' ? 'Estimated 1RM' : 'Best reps' }) : ''}
       <h3>Last ${rows.length} session${rows.length === 1 ? '' : 's'}</h3>
       ${list || '<p class="muted">No history yet.</p>'}
-      <button class="btn ghost wide" data-act="histToProgress" data-id="${ex.id}">Full chart in Progress</button>
+      <button class="btn ghost wide" data-act="histToProgress" data-id="${esc(ex.id)}">Full chart in Progress</button>
     </div></div></div>`;
 }
 
@@ -709,11 +711,11 @@ routes.workout = function workout(id) {
   return `
   <header class="shead"><button class="back" data-act="back" data-h="#/" aria-label="Back">${BACK}</button>
     <div class="mid">${barbell(p.list)}<span>${editing ? 'Edit session' : `<b>${p.done}</b> of ${p.total} sets`}</span></div>
-    <button class="btn ${all || editing ? 'primary' : ''}" data-act="${act}" data-id="${s.id}">${word}</button></header>
-  <p class="ctx">${[s.location, fmtTime(s.start), s.sleep != null ? `sleep ${sleepTxt(s.sleep)} h` : '', editing ? fmtDate(s.start) : ''].filter(Boolean).join(' · ')}</p>
+    <button class="btn ${all || editing ? 'primary' : ''}" data-act="${act}" data-id="${esc(s.id)}">${word}</button></header>
+  <p class="ctx">${esc([s.location, fmtTime(s.start), s.sleep != null ? `sleep ${sleepTxt(s.sleep)} h` : '', editing ? fmtDate(s.start) : ''].filter(Boolean).join(' · '))}</p>
   ${rows}
-  <div class="actions"><button class="btn" data-act="openPicker" data-mode="session" data-id="${s.id}">Add exercise</button></div>
-  <div class="sessactions">${editing ? '' : `<button class="btn primary wide" data-act="finish" data-id="${s.id}">Finish session</button><button class="dellink" data-act="discard" data-id="${s.id}">Discard session</button>`}</div>
+  <div class="actions"><button class="btn" data-act="openPicker" data-mode="session" data-id="${esc(s.id)}">Add exercise</button></div>
+  <div class="sessactions">${editing ? '' : `<button class="btn primary wide" data-act="finish" data-id="${esc(s.id)}">Finish session</button><button class="dellink" data-act="discard" data-id="${esc(s.id)}">Discard session</button>`}</div>
   ${pickerHtml()}${histHtml()}`;
 };
 
@@ -790,9 +792,9 @@ function entryCard(s, e, ei) {
   const pbs = livePbs(s, e, ex);
   const rows = e.sets.map((st, si) => {
     const d = setDefaults(s, e, si);
-    const inputs = fields.map(f => `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-f="${f}" value="${st[f] ?? ''}" placeholder="${d[f] ?? ''}">`).join('');
+    const inputs = fields.map(f => `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-f="${f}" value="${esc(st[f])}" placeholder="${esc(d[f])}">`).join('');
     const dropFields = sides(ex) ? [['w', 'kg'], ['rR', 'R reps'], ['rL', 'L reps']] : [['w', 'kg'], ['r', 'reps']];
-    const drops = (st.drop || []).map((dp, di) => `<div class="setrow drop dcols${dropFields.length}"><span class="sn">↳</span>${dropFields.map(([f, ph]) => `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-d="${di}" data-f="${f}" value="${dp[f] ?? ''}" placeholder="${ph}">`).join('')}<button class="icon" data-act="rmDrop" data-e="${ei}" data-s="${si}" data-d="${di}" aria-label="Remove drop">${XX}</button></div>`).join('');
+    const drops = (st.drop || []).map((dp, di) => `<div class="setrow drop dcols${dropFields.length}"><span class="sn">↳</span>${dropFields.map(([f, ph]) => `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-d="${di}" data-f="${f}" value="${esc(dp[f])}" placeholder="${ph}">`).join('')}<button class="icon" data-act="rmDrop" data-e="${ei}" data-s="${si}" data-d="${di}" aria-label="Remove drop">${XX}</button></div>`).join('');
     const key = `${ei}:${si}`;
     const meta = more ? `<div class="setmeta">${ex.format === 'wr' ? `<button class="link" data-act="addDrop" data-e="${ei}" data-s="${si}">Add drop</button>` : ''}<button class="link rm" data-act="rmSet" data-e="${ei}" data-s="${si}">Remove set</button></div>` : '';
     return `<div class="setrow cols${fields.length} ${st.doneAt ? 'ok' : ''}"><span class="sn">${si + 1}</span>${inputs}<button class="done ${st.doneAt ? 'on' : ''} ${ui.justDone === key ? 'pop' : ''}" data-act="done" data-e="${ei}" data-s="${si}" aria-label="Set done">${icon('check', 24, 2.6)}</button></div>
@@ -842,10 +844,10 @@ routes.session = function session(id) {
     }
     const f = [t && t.kind === 'rec' && isLift(ex) ? `Target ${fmtTarget(t, ex)}` : '', e.rest != null ? `Rest ${fmtDur(e.rest)}` : ''].filter(Boolean).join(' · ');
     return `<div class="sx"><div class="h">${exName(ex)}${hit}</div>
-      <ol>${e.sets.map((x, i) => `<li class="${pbs[i] ? 'pb' : ''}">${fmtSet(x, ex)}${x.rir != null ? ` <span class="muted small">${x.rir === 3 ? '3+' : x.rir} left</span>` : ''}${x.rpe != null ? ` <span class="muted small">RPE ${x.rpe}</span>` : ''}</li>`).join('')}</ol>
+      <ol>${e.sets.map((x, i) => `<li class="${pbs[i] ? 'pb' : ''}">${fmtSet(x, ex)}${x.rir != null ? ` <span class="muted small">${x.rir === 3 ? '3+' : esc(x.rir)} left</span>` : ''}${x.rpe != null ? ` <span class="muted small">RPE ${esc(x.rpe)}</span>` : ''}</li>`).join('')}</ol>
       ${f ? `<div class="f">${f}</div>` : ''}${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}</div>`;
   }).join('');
-  const sub = [fmtTime(s.start), !just && dur >= 60 ? `${Math.round(dur / 60)} min` : '', s.sleep != null ? `sleep ${sleepTxt(s.sleep)} h` : '', s.source === 'hevy' ? 'imported from Hevy' : ''].filter(Boolean).join(' · ');
+  const sub = [fmtTime(s.start), !just && dur >= 60 ? `${Math.round(dur / 60)} min` : '', s.sleep != null ? `sleep ${sleepTxt(s.sleep)} h` : '', s.source === 'hevy' ? 'imported from Hevy' : ''].filter(Boolean).map(esc).join(' · ');
   return `
   ${just ? `<header class="top x"><button class="back" data-act="back" data-h="#/history" aria-label="Close">${icon('x', 24, 2)}</button></header>${ackHtml(s, dur)}`
     : `${headSub(fmtDate(s.start).replace(/ \d{4}$/, y => (y.trim() === String(new Date().getFullYear()) ? '' : y)), '#/history', sub)}<div class="sbar">${barbell(sessionPlates(s).list, 'md')}</div>${pbList(s)}`}
@@ -855,7 +857,7 @@ routes.session = function session(id) {
   ${body}
   ${photoBlock(s.id)}
   <div class="checkin"><div><p class="lbl">Location</p>${even(`sloc:${s.id}`, LOCS.map(l => [l, l]), s.location)}</div></div>
-  <div class="sessactions"><button class="btn wide" data-act="goto" data-h="#/workout/${s.id}">Edit sets</button><button class="dellink" data-act="delSession" data-id="${s.id}">Delete session</button></div>
+  <div class="sessactions"><button class="btn wide" data-act="goto" data-h="#/workout/${esc(s.id)}">Edit sets</button><button class="dellink" data-act="delSession" data-id="${esc(s.id)}">Delete session</button></div>
   ${histHtml()}${photoViewer()}`}`;
 };
 routes.session.solo = id => ui.justFinished === id;
@@ -864,17 +866,17 @@ routes.session.solo = id => ui.justFinished === id;
 const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const photoOf = id => S.photos.find(p => p.id === id);
 const camMark = id => (photoOf(id) ? `<span class="cammark" title="Photo">${CAM}</span>` : '');
-const photoInput = id => `<input type="file" accept="image/*" data-photo-for="${id}" hidden>`;
+const photoInput = id => `<input type="file" accept="image/*" data-photo-for="${esc(id)}" hidden>`;
 function photoBlock(id) {
   const p = photoOf(id);
-  return p ? `<div class="moment"><button class="momentimg" data-act="viewPhoto" data-id="${id}" aria-label="Open photo"><img src="${p.data}" alt=""></button></div>`
+  return p ? `<div class="moment"><button class="momentimg" data-act="viewPhoto" data-id="${esc(id)}" aria-label="Open photo"><img src="${esc(p.data)}" alt=""></button></div>`
     : `<div class="momentadd"><label class="momentbtn">${CAM}<span>Add photo</span>${photoInput(id)}</label></div>`;
 }
 function photoViewer() {
   const id = ui.photoView, p = id && photoOf(id);
   if (!p) return '';
-  return `<div class="viewer"><button class="x" data-act="closePhoto" aria-label="Close">×</button><img src="${p.data}" alt="">
-    <div class="va"><label class="btn wide">Change photo${photoInput(id)}</label><button class="btn danger wide" data-act="removePhoto" data-id="${id}">Remove photo</button></div></div>`;
+  return `<div class="viewer"><button class="x" data-act="closePhoto" aria-label="Close">×</button><img src="${esc(p.data)}" alt="">
+    <div class="va"><label class="btn wide">Change photo${photoInput(id)}</label><button class="btn danger wide" data-act="removePhoto" data-id="${esc(id)}">Remove photo</button></div></div>`;
 }
 // Shrink on the phone (longest side 1080 px, JPEG) so a photo is ~100–150 KB and the backup stays small.
 async function shrinkPhoto(file) {
@@ -1021,12 +1023,12 @@ routes.run = function run(id) {
     <label>Type</label>${chips('rtype', RUN_TYPES.map(t => [t, t]), r.type)}
     ${r.type === 'Race' ? `<label>Race name</label><input data-run="raceName" value="${esc(r.raceName || '')}" placeholder="e.g. Half marathon">` : ''}
     <div class="grid2">
-      <div><label>Distance (km)</label><input class="rfield" inputmode="decimal" data-run="distKm" value="${r.distKm ?? ''}" placeholder="0.00"></div>
+      <div><label>Distance (km)</label><input class="rfield" inputmode="decimal" data-run="distKm" value="${esc(r.distKm)}" placeholder="0.00"></div>
       <div><label>Duration (h:mm:ss)</label><input class="rfield" inputmode="numeric" data-run="durSec" value="${r.durSec ? fmtDur(r.durSec) : ''}" placeholder="0:00:00"></div>
     </div>
     <span class="rquick">Quick entry: 4530 = 45:30</span>
-    <label>Date and time</label><input type="datetime-local" data-run="date" value="${r.date}">
-    <div class="half"><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${r.avgHr ?? ''}" placeholder="bpm"></div>
+    <label>Date and time</label><input type="datetime-local" data-run="date" value="${esc(r.date)}">
+    <div class="half"><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${esc(r.avgHr)}" placeholder="bpm"></div>
     <label>Effort</label>${rpeBar(r.rpe)}
     <label>Location</label>${even('rloc', LOCS.map(l => [l, l]), r.location)}
     <label>Sleep last night, hours</label>${even('rsleep', SLEEP, r.sleep)}
@@ -1034,7 +1036,7 @@ routes.run = function run(id) {
   </section>
   ${isNew ? '' : photoBlock(r.id)}
   ${isNew ? `<div class="sticky">${saveBtn}</div>` : `<div class="actions">${saveBtn}</div>`}
-  ${isNew ? '' : `<div class="sessactions"><button class="dellink" data-act="delRun" data-id="${r.id}">Delete run</button></div>`}
+  ${isNew ? '' : `<div class="sessactions"><button class="dellink" data-act="delRun" data-id="${esc(r.id)}">Delete run</button></div>`}
   </div>${isNew ? '' : photoViewer()}`;
 };
 routes.run.solo = id => id === 'new';
@@ -1063,17 +1065,17 @@ function activityForm(a, isNew) {
   <section class="form">
     <label>Where</label>${even('rset', sp.settings.map(s => [s, s]), a.setting)}
     <div class="grid2">
-      <div><label>Distance (${sp.unit})</label><input class="rfield" inputmode="${a.sport === 'swim' ? 'numeric' : 'decimal'}" data-run="dist" value="${a.dist ?? ''}" placeholder="optional"></div>
+      <div><label>Distance (${sp.unit})</label><input class="rfield" inputmode="${a.sport === 'swim' ? 'numeric' : 'decimal'}" data-run="dist" value="${esc(a.dist)}" placeholder="optional"></div>
       <div><label>Duration (h:mm:ss)</label><input class="rfield" inputmode="numeric" data-run="durSec" value="${a.durSec ? fmtDur(a.durSec) : ''}" placeholder="0:00:00"></div>
     </div>
     <span class="rquick">Quick entry: 4530 = 45:30</span>
-    <label>Date and time</label><input type="datetime-local" data-run="date" value="${a.date}">
-    <div class="half"><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${a.avgHr ?? ''}" placeholder="bpm"></div>
+    <label>Date and time</label><input type="datetime-local" data-run="date" value="${esc(a.date)}">
+    <div class="half"><label>Avg HR</label><input inputmode="numeric" data-run="avgHr" value="${esc(a.avgHr)}" placeholder="bpm"></div>
     <label>Effort</label>${rpeBar(a.rpe)}
     <label>Location</label>${even('rloc', LOCS.map(l => [l, l]), a.location)}
     <label>Notes</label><textarea data-run="notes" rows="2">${esc(a.notes || '')}</textarea>
   </section>
-  ${isNew ? `<div class="sticky">${saveBtn}</div>` : `<div class="actions">${saveBtn}</div><div class="sessactions"><button class="dellink" data-act="delAct" data-id="${a.id}">Delete ${sp.noun}</button></div>`}
+  ${isNew ? `<div class="sticky">${saveBtn}</div>` : `<div class="actions">${saveBtn}</div><div class="sessactions"><button class="dellink" data-act="delAct" data-id="${esc(a.id)}">Delete ${sp.noun}</button></div>`}
   </div>`;
 }
 function updateActHero(a, hero) {
@@ -1141,7 +1143,7 @@ routes.rundone = function rundone(id) {
   </div>
   <div class="stats tiles">${tiles.join('')}</div>
   <section class="weekrun"><h2>${fmtKm(wkKm)} km this week <span class="small">${monName} ${fmtKm(monKm)} km</span></h2>${plates(days.map((d, i) => ({ u: perDay[i] / maxD, label: 'MTWTFSS'[i], cls: d === today ? 'today' : '' })))}</section>
-  ${race ? `<div class="race"><div class="big">${daysBetween(today, race.date)}</div><div><b>days to ${esc(race.name)}</b><span>${fmtDate(race.date)} · ${race.distKm} km</span></div></div>` : ''}
+  ${race ? `<div class="race"><div class="big">${daysBetween(today, race.date)}</div><div><b>days to ${esc(race.name)}</b><span>${fmtDate(race.date)} · ${esc(race.distKm)} km</span></div></div>` : ''}
   ${photoBlock(r.id)}
   <div class="sticky"><button class="btn primary wide" data-act="runDone">Done</button></div></div>${photoViewer()}`;
 };
@@ -1223,7 +1225,7 @@ routes.progress = function progress() {
       else if (metric === 'e1rm' && b.w) { y = +e1rm(b.w, b.r).toFixed(1); what = `${fmtKg(b.w)} × ${b.r} → 1RM ${fmtKg(y)}`; }
       else if (metric === 'reps') { y = b.r; what = `${b.w ? fmtKg(b.w) + ' × ' : ''}${b.r} reps`; }
       else return;
-      pts.push({ x: parseLocal(s.start), y, label: `<b>${what}</b> · ${fmtShort(s.start)} · ${s.location || ''}` });
+      pts.push({ x: parseLocal(s.start), y, label: `<b>${what}</b> · ${fmtShort(s.start)} · ${esc(s.location || '')}` });
       if (sides(ex)) {
         const ws = workingSets(e, ex).filter(x => x.rL != null && x.rR != null && Math.max(x.rL, x.rR) > 0);
         if (ws.length) {
@@ -1245,7 +1247,7 @@ routes.progress = function progress() {
     const rows = recent.slice(0, 5).map(({ s, e }) => {
       const n = workingSets(e, ex).length;
       const line = ex.format === 'wr' ? esc(setsLine(e, ex)) : e.sets.map(x => fmtSet(x, ex)).join(', ');
-      return `<a class="rs" href="#/session/${s.id}"><span class="d">${fmtShort(s.start)}</span><span class="v">${line}</span><span class="l">${esc(s.location || '')} · ${plural(n, 'set')}</span></a>`;
+      return `<a class="rs" href="#/session/${esc(s.id)}"><span class="d">${fmtShort(s.start)}</span><span class="v">${line}</span><span class="l">${esc(s.location || '')} · ${plural(n, 'set')}</span></a>`;
     }).join('');
     const lastImb = imb.at(-1);
     exBlock = `
@@ -1277,7 +1279,7 @@ routes.progress = function progress() {
   const paceView = ui.paceView || 'outdoor';
   const paces = S.runs.filter(r => r.distKm > 0 && r.durSec > 0)
     .filter(r => paceView === 'all' || (paceView === 'treadmill' ? r.type === 'Treadmill' : r.type !== 'Treadmill'))
-    .map(r => ({ x: parseLocal(r.date), y: r.durSec / r.distKm, color: 'var(--run)', shape: r.type === 'Race' ? 'ring' : r.type === 'Treadmill' ? 'hollow' : 'dot', label: `<b>${fmtPace(r.durSec, r.distKm)}</b> · ${r.distKm} km · ${fmtShort(r.date)} · ${esc(r.type === 'Race' && r.raceName ? r.raceName : r.type)}` })).sort((a, b) => a.x - b.x);
+    .map(r => ({ x: parseLocal(r.date), y: r.durSec / r.distKm, color: 'var(--run)', shape: r.type === 'Race' ? 'ring' : r.type === 'Treadmill' ? 'hollow' : 'dot', label: `<b>${fmtPace(r.durSec, r.distKm)}</b> · ${esc(r.distKm)} km · ${fmtShort(r.date)} · ${esc(r.type === 'Race' && r.raceName ? r.raceName : r.type)}` })).sort((a, b) => a.x - b.x);
   const shapesShown = new Set(paces.map(p => p.shape));
 
   const wkOff = ui.mweek || 0;
@@ -1365,8 +1367,10 @@ routes.more.after = () => {
     const file = f.files[0];
     if (!file) return;
     try {
-      const data = JSON.parse(await file.text());
-      if (data.app !== 'lift-run-journey' || !data.data) throw new Error('Not a Lift Run Journey backup.');
+      let data = null;
+      try { data = JSON.parse(await file.text()); } catch (e) { /* not JSON: refused below */ }
+      const wrong = checkBackup(data);
+      if (wrong) throw new Error(wrong);
       // Show what is in the file next to what is on the phone, so an old backup is not restored by mistake.
       const n = (arr, f = () => true) => (arr || []).filter(f).length;
       const d = data.data, when = data.exportedAt ? new Date(data.exportedAt) : null;
@@ -1376,14 +1380,15 @@ routes.more.after = () => {
       const cmp = `<div class="cmp">${col('In the backup', n(d.sessions, x => x.status === 'done'), n(d.runs), n(d.activities), n(d.bodyweight), n(d.photos))}${col('On this phone now', doneSessions().length, S.runs.length, S.activities.length, S.bodyweight.length, S.photos.length)}</div>`;
       const msg = `Backup${when ? ` from ${fmtDate(isoDate(when))} ${isoDateTime(when).slice(11)}` : ''}. It replaces ALL data on this phone.`;
       if (!(await ask(msg, { title: 'Restore this backup?', ok: 'Replace all data', danger: true, html: cmp }))) { f.value = ''; return; }
-      for (const s of STORES) {
-        await db.clear(s);
-        if (data.data[s]) await db.putMany(s, data.data[s]);
+      const old = Object.fromEntries(await Promise.all(STORES.map(async s => [s, await db.all(s)])));
+      await db.replaceAll(data.data);
+      try { await load(); } catch (e) { // the app cannot start with this file: put the old data back
+        await db.replaceAll(old); await load();
+        throw new Error('This backup cannot be opened. Nothing on this phone was changed.');
       }
-      await load();
       toast('Backup restored');
       rerender();
-    } catch (e) { tell(e.message, 'Restore failed'); }
+    } catch (e) { f.value = ''; tell(e.message, 'Restore failed'); }
   };
 };
 
@@ -1537,7 +1542,7 @@ routes.program = function program() {
     'Every 6th week is a deload week: same exercises, half the sets.',
     ...g.notes,
   ].filter(Boolean);
-  return `${headSub(esc(a.split || 'Full body'), '#/more', `${a.days} × ${a.minutes} min · ${esc(a.goal)} · ${weekLabel(g)}${g.prio.length ? `<br>Priority: ${g.prio.map(esc).join(' and ')}` : ''}`)}
+  return `${headSub(esc(a.split || 'Full body'), '#/more', `${esc(a.days)} × ${esc(a.minutes)} min · ${esc(a.goal)} · ${weekLabel(g)}${g.prio.length ? `<br>Priority: ${g.prio.map(esc).join(' and ')}` : ''}`)}
   ${upd}
   <div class="seg progseg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">${g.sessions.length <= 3 ? 'Program ' : ''}#${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
   <h2>${esc(day.name)} <span class="small">${show === g.today ? 'next · ' : ''}${day.items.length} exercises</span></h2>
@@ -1587,7 +1592,7 @@ function restoreReps(p) {
 routes.exercises = function exercises() {
   const block = (k, title) => {
     const arr = S.exercises.filter(e => e.kind === k).sort((a, b) => a.name.localeCompare(b.name));
-    return `<h2>${title}</h2><div class="list">${arr.map(e => `<a class="row" href="#/exercise/${e.id}"><div><b class="${e.archived ? 'muted' : ''}">${esc(e.name)}</b><span class="muted small">${e.group} · ${e.equipment}${e.unilateral || e.perSide ? ' · L/R' : ''}${e.load === 'total' ? ' · total 2 DB' : ''}${e.archived ? ' · hidden' : ''}</span></div>${CHEV}</a>`).join('')}</div>`;
+    return `<h2>${title}</h2><div class="list">${arr.map(e => `<a class="row" href="#/exercise/${esc(e.id)}"><div><b class="${e.archived ? 'muted' : ''}">${esc(e.name)}</b><span class="muted small">${esc(e.group)} · ${esc(e.equipment)}${e.unilateral || e.perSide ? ' · L/R' : ''}${e.load === 'total' ? ' · total 2 DB' : ''}${e.archived ? ' · hidden' : ''}</span></div>${CHEV}</a>`).join('')}</div>`;
   };
   return `${headSub('Exercises', '#/more')}
   <div class="actions"><button class="btn" data-act="newEx">New exercise</button></div>
@@ -1608,12 +1613,12 @@ routes.exercise = function exercise(id) {
     <label>Left / right separately</label>${opt('unilateral', [[true, 'Yes'], [false, 'No']], !!(e.unilateral || e.perSide))}
     ${e.format === 'wr' ? `
       <label>Equipment</label>${opt('equipment', [['dumbbell', 'dumbbell'], ['barbell', 'barbell'], ['machine', 'machine'], ['cable', 'cable'], ['smith', 'smith machine'], ['bodyweight', 'bodyweight']], e.equipment)}
-      ${['machine', 'cable', 'smith'].includes(e.equipment) ? `<p class="muted small">Weight step: ${e.step} kg (${e.equipment === 'smith' ? '5 kg plate each side' : 'gym stacks go up 5 kg'}).</p>` : `
+      ${['machine', 'cable', 'smith'].includes(e.equipment) ? `<p class="muted small">Weight step: ${esc(e.step)} kg (${e.equipment === 'smith' ? '5 kg plate each side' : 'gym stacks go up 5 kg'}).</p>` : `
       <label>Weight entered as</label>${opt('load', [['single', 'Per dumbbell / stack'], ['total', 'Total of 2 dumbbells']], e.load)}
       <label>Weight step (kg)</label>${opt('step', [[1.5, '1.5'], [2, '2'], [2.5, '2.5'], [3, '3']], e.step)}`}
-      ${e.load === 'total' ? `<p class="muted small">Recommendation step = ${effStep(e)} kg total (${e.step} kg per dumbbell).</p>` : ''}` : ''}
+      ${e.load === 'total' ? `<p class="muted small">Recommendation step = ${effStep(e)} kg total (${esc(e.step)} kg per dumbbell).</p>` : ''}` : ''}
     <label>Muscle group</label>${opt('group', GROUPS, e.group)}
-    ${e.kind === 'lift' ? `<div class="grid2"><div><label>Rep range min</label><input inputmode="numeric" data-exf="repMin" value="${e.repMin}"></div><div><label>Rep range max</label><input inputmode="numeric" data-exf="repMax" value="${e.repMax}"></div></div>` : ''}
+    ${e.kind === 'lift' ? `<div class="grid2"><div><label>Rep range min</label><input inputmode="numeric" data-exf="repMin" value="${esc(e.repMin)}"></div><div><label>Rep range max</label><input inputmode="numeric" data-exf="repMax" value="${esc(e.repMax)}"></div></div>` : ''}
     <label>Show in picker</label>${opt('archived', [[false, 'Yes'], [true, 'Hidden']], !!e.archived)}
   </section>`;
 };
@@ -1640,17 +1645,17 @@ routes.races = function races() {
   const next = list.find(x => x.date >= today() && !x.resultSec);
   const r = ui.raceEdit || { id: null, name: '', date: '', distKm: '', targetSec: null, resultSec: null };
   return `<div class="run-theme">${headSub('Races', '#/more')}
-  ${next ? `<div class="race first"><div class="big">${daysBetween(today(), next.date)}</div><div><b>days to ${esc(next.name)}</b><span>${fmtDate(next.date)} · ${next.distKm} km${next.targetSec ? ` · target ${fmtDur(next.targetSec)}` : ''}</span></div></div>` : ''}
-  <div class="list">${list.map(x => `<button class="row" data-act="editRace" data-id="${x.id}"><div><b>${esc(x.name)}</b><span class="small">${fmtDate(x.date)} · ${x.distKm} km</span></div><div class="right">${x.resultSec ? `<b>${fmtDur(x.resultSec)}</b><span>result</span>` : x.targetSec ? `<b class="muted">${fmtDur(x.targetSec)}</b><span>target</span>` : ''}</div></button>`).join('') || '<p class="muted">No races yet.</p>'}</div>
+  ${next ? `<div class="race first"><div class="big">${daysBetween(today(), next.date)}</div><div><b>days to ${esc(next.name)}</b><span>${fmtDate(next.date)} · ${esc(next.distKm)} km${next.targetSec ? ` · target ${fmtDur(next.targetSec)}` : ''}</span></div></div>` : ''}
+  <div class="list">${list.map(x => `<button class="row" data-act="editRace" data-id="${esc(x.id)}"><div><b>${esc(x.name)}</b><span class="small">${fmtDate(x.date)} · ${esc(x.distKm)} km</span></div><div class="right">${x.resultSec ? `<b>${fmtDur(x.resultSec)}</b><span>result</span>` : x.targetSec ? `<b class="muted">${fmtDur(x.targetSec)}</b><span>target</span>` : ''}</div></button>`).join('') || '<p class="muted">No races yet.</p>'}</div>
   <section class="card form"><h3>${r.id ? 'Edit race' : 'Add race'}</h3>
     <label>Name</label><input id="rcName" value="${esc(r.name)}" placeholder="e.g. 10K race">
     <div class="grid2">
-      <div><label>Date</label><input id="rcDate" type="date" value="${r.date}"></div>
-      <div><label>Distance (km)</label><input id="rcDist" inputmode="decimal" value="${r.distKm}"></div>
+      <div><label>Date</label><input id="rcDate" type="date" value="${esc(r.date)}"></div>
+      <div><label>Distance (km)</label><input id="rcDist" inputmode="decimal" value="${esc(r.distKm)}"></div>
       <div><label>Target (h:mm:ss)</label><input id="rcTarget" value="${r.targetSec ? fmtDur(r.targetSec) : ''}" placeholder="optional"></div>
       <div><label>Result (h:mm:ss)</label><input id="rcResult" value="${r.resultSec ? fmtDur(r.resultSec) : ''}" placeholder="after the race"></div>
     </div>
-    <div class="actions"><button class="btn primary" data-act="saveRace">Save</button>${r.id ? `<button class="btn ghost" data-act="cancelRace">Cancel</button><button class="btn danger" data-act="delRace" data-id="${r.id}">Delete</button>` : ''}</div>
+    <div class="actions"><button class="btn primary" data-act="saveRace">Save</button>${r.id ? `<button class="btn ghost" data-act="cancelRace">Cancel</button><button class="btn danger" data-act="delRace" data-id="${esc(r.id)}">Delete</button>` : ''}</div>
   </section></div>`;
 };
 routes.races.tab = 'more';
@@ -1659,12 +1664,12 @@ routes.races.tab = 'more';
 const bwSay = l => { const d = +(l[0].kg - l.at(-1).kg).toFixed(1); return d === 0 ? `Same as ${fmtShort(l.at(-1).date)}` : `<b>${Math.abs(d)} kg</b> ${d < 0 ? 'lighter' : 'heavier'} than ${fmtShort(l.at(-1).date)}`; };
 routes.body = function body() {
   const list = [...S.bodyweight].sort((a, b) => (a.date < b.date ? 1 : -1));
-  const pts = [...list].reverse().map(b => ({ x: parseLocal(b.date), y: b.kg, label: `<b>${b.kg} kg</b> · ${fmtShort(b.date)}` }));
+  const pts = [...list].reverse().map(b => ({ x: parseLocal(b.date), y: b.kg, label: `<b>${esc(b.kg)} kg</b> · ${fmtShort(b.date)}` }));
   return `${headSub('Body weight', '#/more')}
   ${list.length ? `<div class="phero"><span class="hero-n m">${fmtKg(list[0].kg)}<small>kg</small></span><p class="hero-l">${fmtDate(list[0].date)}${list.length > 1 ? `. ${bwSay(list)}` : ''}</p></div>${lineChart([{ name: 'kg', color: 'var(--accent)', points: pts }], { yLabel: 'kg', hint: '' })}` : ''}
   <section class="card form"><div class="grid2"><div><label>Date</label><input id="bwDate" type="date" value="${today()}"></div><div><label>kg</label><input id="bwKg" inputmode="decimal" placeholder="71.5"></div></div>
   <div class="actions"><button class="btn primary" data-act="saveBw">Add weight</button></div></section>
-  <div class="list">${list.map(b => `<div class="row"><span>${fmtDate(b.date)}</span><span class="bwv"><b>${b.kg} kg</b><button class="icon bare" data-act="delBw" data-id="${b.id}" aria-label="Delete">${XX}</button></span></div>`).join('')}</div>`;
+  <div class="list">${list.map(b => `<div class="row"><span>${fmtDate(b.date)}</span><span class="bwv"><b>${esc(b.kg)} kg</b><button class="icon bare" data-act="delBw" data-id="${esc(b.id)}" aria-label="Delete">${XX}</button></span></div>`).join('')}</div>`;
 };
 routes.body.tab = 'more';
 
@@ -1961,6 +1966,7 @@ const actions = {
   saveRun: () => {
     const r = ui.runEdit;
     readRunInputs(r);
+    if (!r.date) { tell('Date and time are needed.'); return; }
     const isNew = location.hash === '#/run/new';
     if (r.sport && r.sport !== 'run') {
       if (!r.durSec) { tell('Duration is needed.'); return; }

@@ -15,4 +15,14 @@ for (const f of files) {
   fs.mkdirSync(path.dirname(path.join(OUT, f)), { recursive: true });
   fs.copyFileSync(path.join(ROOT, f), path.join(OUT, f));
 }
+// Extra protection on Cloudflare: the same rules as in index.html, and no other site can show the app inside its own page.
+const csp = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+fs.writeFileSync(path.join(OUT, '_headers'), `/*
+  Content-Security-Policy: ${csp}; frame-ancestors 'none'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  X-Robots-Tag: noindex
+`);
 console.log(`dist/: ${files.length} files`);

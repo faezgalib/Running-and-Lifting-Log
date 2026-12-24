@@ -7,6 +7,7 @@ export const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
 // Y axis with round numbers: the smallest step from `steps` that needs at most `maxN` intervals.
 // 13.5–17.5 kg → 12, 14, 16, 18. Always whole numbers with the default steps.
 export function niceAxis(min, max, steps = STEPS, maxN = 4) {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return { lo: 0, hi: 1, ticks: [0, 1] }; // without this a broken value would loop forever
   if (min === max) { min -= steps[0]; max += steps[0]; }
   let list = steps, step;
   for (;;) { step = list.find(s => Math.ceil(max / s) - Math.floor(min / s) <= maxN); if (step) break; list = list.map(s => s * 10); }
@@ -21,7 +22,7 @@ let gid = 0;
 
 /** One line over time. points: [{x: Date, y, color?, shape?, label}]. `label` may hold <b>…</b> (already escaped by the caller). */
 export function lineChart(series, { yLabel = '', yFmt = v => String(Math.round(v)), height = 210, invert = false, steps = STEPS, hint = '', dots = true, trend = false } = {}) {
-  const s = series[0], pts = [...s.points].sort((a, b) => a.x - b.x), id = `g${++gid}`;
+  const s = series[0], pts = s.points.filter(p => Number.isFinite(p.y)).sort((a, b) => a.x - b.x), id = `g${++gid}`;
   if (!pts.length) return '<p class="muted">Not enough data yet.</p>';
   let x0 = +pts[0].x, x1 = +pts.at(-1).x; if (x0 === x1) { x0 -= 864e5; x1 += 864e5; }
   const ys = pts.map(p => p.y), ax = niceAxis(Math.min(...ys), Math.max(...ys), steps), h = height;

@@ -41,7 +41,16 @@ export const db = {
   put: (store, obj) => tx(store, 'readwrite', s => { s.put(obj); return obj; }),
   putMany: (store, arr) => tx(store, 'readwrite', s => { arr.forEach(o => s.put(o)); return arr.length; }),
   del: (store, id) => tx(store, 'readwrite', s => { s.delete(id); }),
-  clear: store => tx(store, 'readwrite', s => { s.clear(); }),
+  // Restore: replaces everything in one go. If anything fails, all of it is undone and the old data stays.
+  replaceAll: data => open().then(d => new Promise((resolve, reject) => {
+    const t = d.transaction(STORES, 'readwrite');
+    let err;
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(err || t.error);
+    try {
+      for (const s of STORES) { const st = t.objectStore(s); st.clear(); (data[s] || []).forEach(o => st.put(o)); }
+    } catch (e) { err = e; t.abort(); }
+  })),
   async getMeta(key, fallback = null) {
     const r = await db.get('meta', key);
     return r ? r.value : fallback;

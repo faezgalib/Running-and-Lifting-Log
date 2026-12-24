@@ -98,3 +98,31 @@ export const toCSV = rows => {
 
 // Typed rest between sets: "230" or "2:30" = 2:30, "3" = 3 min, "90" = 90 s (one or two digits: up to 10 = minutes, above = seconds).
 export const parseRest = v => { const t = String(v ?? '').trim(); if (/^\d{1,2}$/.test(t)) return +t <= 10 ? +t * 60 : +t; return parseDur(t); };
+
+// Checks a backup before any data is touched. Returns the reason it cannot be restored, or null when it is fine.
+// Missing sections are fine: older versions had no photos or bike/swim. Anything the app itself could have saved must pass
+// (such as a run whose date was cleared): refusing a real backup would be worse than an odd record.
+const isId = v => typeof v === 'string' && /^[\w.:-]{1,80}$/.test(v);
+const isWhen = v => typeof v === 'string' && /^(\d{4,6}-\d\d-\d\d(T\d\d:\d\d(:\d\d)?)?)?$/.test(v);
+const isNum = v => v == null || v === '' || Number.isFinite(v);
+const isSet = s => isObj(s) && ['w', 'r', 'rL', 'rR', 'sec', 'secL', 'secR', 'm', 'rir', 'rpe'].every(k => isNum(s[k])) && (s.drop == null || (Array.isArray(s.drop) && s.drop.every(isSet)));
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const FITS = {
+  exercises: e => typeof e.name === 'string',
+  sessions: s => isWhen(s.start) && (s.end == null || isWhen(s.end)) && Array.isArray(s.entries) && s.entries.every(e => isObj(e) && isId(e.exId) && Array.isArray(e.sets) && e.sets.every(isSet)),
+  runs: r => isWhen(r.date) && isNum(r.distKm) && isNum(r.durSec),
+  races: r => isWhen(r.date) && typeof r.name === 'string' && isNum(r.distKm),
+  bodyweight: b => isWhen(b.date) && Number.isFinite(b.kg),
+  photos: p => typeof p.data === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.data),
+  activities: a => isWhen(a.date) && (a.sport === 'bike' || a.sport === 'swim') && isNum(a.dist) && isNum(a.durSec),
+  meta: () => true,
+};
+export function checkBackup(file) {
+  if (!isObj(file) || file.app !== 'lift-run-journey' || !isObj(file.data)) return 'Not a Lift Run Journey backup.';
+  for (const [part, fits] of Object.entries(FITS)) {
+    const list = file.data[part];
+    if (list == null) continue;
+    if (!Array.isArray(list) || !list.every(o => isObj(o) && isId(o.id) && fits(o))) return `This backup is damaged (${part}). Nothing on this phone was changed.`;
+  }
+  return null;
+}

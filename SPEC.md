@@ -4,7 +4,7 @@ Personal lifting + running + mobility log. Offline-first, single user, no accoun
 
 ## Principles
 - Works fully offline (installable PWA on Android). Data lives only on the phone (IndexedDB).
-- No server, no login, no Strava/Hevy sync. Backup = manual export file.
+- No Strava/Hevy sync. Backup = manual export file, until the automatic backup is built (see Cloudflare). On Cloudflare the app is behind a login for invited emails; training data still stays on the phone.
 - English UI, dark theme, simple. No exercise "how to", no rest timer.
 - Code is public; training data is never committed to the repo.
 
@@ -249,15 +249,27 @@ Keep it to these; no new colours for other features.
 - Service worker is cache-first: opening the app uses no data except the browser's ~1 KB check of `sw.js`.
 - The full app (~180 KB with the font) downloads again only when `VERSION` in `sw.js` changes.
 - A new version reloads the app automatically, except while a session or run is being logged.
-- The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet").
+- The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet"). On Cloudflare, when the login has ended: "Sign in to update".
 - Pull-to-refresh is disabled, so pulling the screen down never reloads the app like a web page.
 - Text on screen cannot be selected (fields you type in can), so tapping or pressing text never opens Chrome's Touch to Search or the iPhone copy menu.
 - Every release: bump `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` (shown at the bottom of More).
 
+## Cloudflare (v5.2, being tested)
+The app moves from GitHub Pages to Cloudflare so it can be shared by invitation, and so a backup can follow the login. Three stages:
+1. **Move and login (v5.2)**: Cloudflare serves the app; Cloudflare Access lets in only invited emails, with a one-time code by email. It must work from the home screen on Android and iPhone before anything is built on it. GitHub Pages stays as the way back.
+2. **Automatic backup**: each person switches it on; records are locked on the phone with their own password before they are sent, so the owner of the Cloudflare account cannot read them. Stored per record, so syncing several devices can be added later.
+3. **Invitations**: own domain, privacy page, delete my data, then the repo becomes private.
+
+How it is built: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/`), `cloud/worker.js` (`api/me` = who is signed in, `api/login` = through the login and back to More). The service worker never answers `api/` from the cache, or the login page would never show. Invited emails live only in the Cloudflare dashboard. A login lasts at most a month; when it ends the app keeps working offline with all its data, and only updates wait. Set-up steps: `cloud/README.md`.
+
 ## Security
-- Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts.
+- Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts. The only request the app makes itself is to `api/` on its own address (v5.2: `api/me`, when Check for updates is tapped).
 - `main` is protected by the `protect-main` ruleset (no deletion, no force push, pull request required).
+- A backup is checked before it is offered (`checkBackup`): ids, dates, numbers and photos must be what they claim to be. A file that fails is refused and nothing changes. Restore replaces everything in one step; if any part fails, all old data stays (v5.2; before, a damaged file could erase data).
+- Everything that comes from stored data goes through `esc()` before it is drawn, ids and numbers too. The tests put HTML in every field and open every page.
+- On Cloudflare the same Content-Security-Policy is also sent as a header, with `frame-ancestors 'none'` and a few more (`dist/_headers`, written by `cloud/build.mjs`).
+- The app has no packages. The one tool that puts it on Cloudflare (`wrangler`) is locked to one version with fingerprints in `package-lock.json`, and install scripts are off (`.npmrc`). Choose a version that has been out for about two weeks; update it on purpose, never automatically.
 - Owner account uses 2FA. Changes reach the phone only after the owner merges a pull request.
 
 ## Tech
-Vanilla JS (ES modules), no build step, IndexedDB, service worker for offline use, hand-written SVG charts. Hosted on GitHub Pages from `main`.
+Vanilla JS (ES modules), no build step, IndexedDB, service worker for offline use, hand-written SVG charts. Hosted on GitHub Pages from `main`, and on Cloudflare from the same branch while the move is tested.

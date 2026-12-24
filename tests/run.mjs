@@ -4,9 +4,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sampleHevyCsv, cardioHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
 import { convertHevy } from '../js/hevy.js';
 import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict, targetHits } from '../js/recommend.js';
@@ -443,6 +443,10 @@ function startServer() {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]);
+    // Like Cloudflare: /index.html redirects to '/', and api/* exists only there. srv.login: undefined = GitHub Pages, 'in' or 'out'.
+    if (p === '/index.html') { res.writeHead(307, { Location: '/' }); res.end(); return; }
+    if (srv.login && p === '/api/me') { res.writeHead(srv.login === 'in' ? 200 : 401, { 'Content-Type': 'application/json' }); res.end('{}'); return; }
+    if (srv.login && p === '/api/login') { srv.login = 'in'; res.writeHead(302, { Location: '/#/more' }); res.end(); return; }
     if (p.endsWith('/')) p += 'index.html';
     const f = path.join(ROOT, p);
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
@@ -451,6 +455,9 @@ function startServer() {
   });
   return new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv)));
 }
+
+// Chrome itself logs api/me answering 401 (login ended) or 404 (no login here). Both are expected; nothing else is let through.
+const loginAnswer = m => m.location().url.endsWith('/api/me') && /status of 40[14]/.test(m.text());
 
 async function browserTests() {
   const { chromium } = loadPlaywright();
@@ -479,7 +486,7 @@ async function browserTests() {
   p.setDefaultTimeout(10000);
   const errors = [];
   p.on('pageerror', e => errors.push(e.message));
-  p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  p.on('console', m => { if (m.type() === 'error' && !loginAnswer(m)) errors.push(m.text()); });
   const dialogs = [];
   p.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
   const offsite = [], fontsLoaded = new Set();
@@ -932,6 +939,120 @@ async function browserTests() {
     await p.click('button[data-act=checkUpdate]'); await p.waitForTimeout(300);
     check('Check for updates while offline says "No internet"', (await p.locator('.toast').allInnerTexts()).some(t => /No internet/.test(t)));
     await ctx.setOffline(false);
+    section('Cloudflare: login and files');
+    {
+      const { default: worker } = await import(pathToFileURL(path.join(ROOT, 'cloud/worker.js')));
+      const call = (p, access, init) => worker.fetch(new Request('https://app.test' + p, init), {}, { access });
+      const as = email => ({ getIdentity: async () => ({ email }) });
+      const me = await call('/api/me', as('Someone@Example.com'));
+      check('api/me: the signed-in email, in lower case, never cached', me.status === 200 && (await me.json()).email === 'someone@example.com' && me.headers.get('Cache-Control') === 'no-store');
+      check('api/me: refused without a checked login, also with a faked header', (await call('/api/me')).status === 403 && (await call('/api/me', undefined, { headers: { 'Cf-Access-Jwt-Assertion': 'x', 'Cf-Access-Authenticated-User-Email': 'a@example.com' } })).status === 403);
+      const back = await call('/api/login', as('a@example.com'));
+      check('api/login leads back into the app; anything else is not found', back.status === 302 && back.headers.get('Location') === '/#/more' && (await call('/api/x', as('a@example.com'))).status === 404 && (await call('/api/me', as('a@example.com'), { method: 'POST' })).status === 404);
+      execFileSync(process.execPath, [path.join(ROOT, 'cloud/build.mjs')]);
+      const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.relative(path.join(ROOT, 'dist'), path.join(d, e.name)).split(path.sep).join('/')]));
+      const site = walk(path.join(ROOT, 'dist')).sort(), want = [...new Set(['_headers', 'index.html', 'sw.js', 'fonts/OFL.txt', 'js/BODY-LICENSE.txt', ...swFiles])].sort();
+      check('the site holds only the app: no tests, SPEC or design files', site.join() === want.join(), site.filter(f => !want.includes(f)).concat(want.filter(f => !site.includes(f))).join());
+      const hdr = fs.readFileSync(path.join(ROOT, 'dist/_headers'), 'utf8'), meta = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').match(/Security-Policy" content="([^"]+)"/)[1];
+      check('Cloudflare sends the same security rules as index.html, and no other site can frame the app', hdr.includes(`Content-Security-Policy: ${meta}; frame-ancestors 'none'\n`) && /X-Frame-Options: DENY/.test(hdr) && /nosniff/.test(hdr));
+      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')), lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8')), locked = Object.entries(lock.packages).filter(([k]) => k);
+      check('the deploy tool is one fixed version; every package has a fingerprint and comes from npm', /^\d+\.\d+\.\d+$/.test(pkg.devDependencies.wrangler) && !pkg.dependencies && lock.packages['node_modules/wrangler'].version === pkg.devDependencies.wrangler && locked.length > 0 && locked.every(([, v]) => /^sha512-/.test(v.integrity) && v.resolved.startsWith('https://registry.npmjs.org/')) && /^ignore-scripts=true$/m.test(fs.readFileSync(path.join(ROOT, '.npmrc'), 'utf8')));
+      check('no email address in the Cloudflare files', !['wrangler.jsonc', 'cloud/worker.js', 'cloud/build.mjs'].some(f => /[\w.]+@[\w-]+\.\w+/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));
+
+      srv.login = 'out';
+      await p.reload(); await p.waitForSelector('main'); await tab('More');
+      check('login ended: the app still opens, with its data', await p.locator('.bk').count() === 1);
+      await p.evaluate(() => { window.__dlgManual = true; });
+      await p.click('button[data-act=checkUpdate]'); await p.waitForSelector('.dlg');
+      check('login ended: Check for updates offers "Sign in"', /Sign in to update/.test(await p.locator('.dlg').innerText()));
+      await p.click('.dlg button:has-text("Sign in")'); await p.waitForFunction(() => !document.querySelector('.dlg') && document.querySelector('.bk'));
+      check('Sign in goes to the login (not the offline copy) and comes back to More', srv.login === 'in' && p.url().endsWith('/#/more'), p.url());
+      await p.click('button[data-act=checkUpdate]');
+      await p.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /latest version/.test(t.textContent)), null, { timeout: 8000 }).catch(() => {});
+      check('signed in: Check for updates works as before', (await p.locator('.toast').allInnerTexts()).some(t => /latest version/.test(t)));
+      delete srv.login;
+    }
+    section('A bad backup file cannot harm the data (v5.2)');
+    {
+      const { checkBackup } = await import(pathToFileURL(path.join(ROOT, 'js/util.js')));
+      const T = '2026-11-01T07:00', PIC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const good = () => ({ app: 'lift-run-journey', version: 1, exportedAt: '2026-11-02T00:00:00.000Z', data: {
+        exercises: [{ id: 'e1', name: 'Bench <test> & "press"', kind: 'lift', format: 'wr', equipment: 'dumbbell', group: 'chest', step: 2.5, repMin: 8, repMax: 12, load: 'single' }],
+        sessions: [{ id: 's1', start: T, end: '2026-11-01T08:00', location: 'Gym', status: 'done', notes: 'felt <b>good</b>', entries: [{ exId: 'e1', sets: [{ w: 10, r: 10, doneAt: T }] }] }],
+        runs: [{ id: 'r1', date: T, type: 'Easy', distKm: 5, durSec: 1800, location: 'Gym' }], races: [{ id: 'c1', name: '10K', date: '2027-03-01', distKm: 10, targetSec: null, resultSec: null }],
+        bodyweight: [{ id: 'b1', date: '2026-11-01', kg: 70 }], photos: [{ id: 'r1', data: PIC, at: T }], activities: [{ id: 'a1', date: T, sport: 'bike', setting: null, durSec: 1800, dist: null }], meta: [{ id: 'offshorePeriods', value: '' }] } });
+      const X = '"><b class="inj">X</b><a class="inj" href="https://evil.test/">y</a>';
+      const broken = {
+        'a session without id': d => { delete d.sessions[0].id; }, 'a session without exercises': d => { delete d.sessions[0].entries; }, 'a session that is empty': d => { d.sessions[0] = null; },
+        'HTML in an id': d => { d.runs[0].id += X; }, 'HTML in a date': d => { d.sessions[0].start += X; }, 'HTML in a distance': d => { d.runs[0].distKm = X; }, 'HTML in a body weight': d => { d.bodyweight[0].kg = X; }, 'an endless body weight': d => { d.bodyweight[0].kg = Infinity; }, 'HTML in a set': d => { d.sessions[0].entries[0].sets[0].r = X; }, 'HTML in a drop set': d => { d.sessions[0].entries[0].sets[0].drop = [{ w: 5, r: X }]; },
+        'a photo that is not a picture': d => { d.photos[0].data = 'https://evil.test/x.png'; }, 'HTML after a photo': d => { d.photos[0].data += X; }, 'an exercise without name': d => { delete d.exercises[0].name; },
+        'a race without date': d => { d.races[0].date = null; }, 'an unknown sport': d => { d.activities[0].sport = X; }, 'meta that is not a list': d => { d.meta = {}; },
+      };
+      const passed = Object.entries(broken).filter(([, f]) => { const b = good(); f(b.data); return !/^This backup is damaged/.test(checkBackup(b) || ''); }).map(([k]) => k);
+      check('every kind of damaged or made-up backup is refused', passed.length === 0, passed.join());
+      const old = good(); ['photos', 'activities', 'meta'].forEach(k => delete old.data[k]);
+      check('a good backup passes, an old one without photos or bike/swim too; other files do not', checkBackup(good()) === null && checkBackup(old) === null && [null, [], {}, { app: 'lift-run-journey' }, { app: 'x', data: {} }].every(f => /^Not a Lift/.test(checkBackup(f) || '')));
+
+      const odd1 = good(); odd1.data.runs[0].date = ''; odd1.data.exercises[0].name = ''; odd1.data.sessions[0].end = null; odd1.data.sessions[0].entries[0].sets = [{}, { w: null, r: null, rL: 8, rR: 8, rir: 3, rpe: 7.5 }]; odd1.data.runs[0].distKm = null;
+      check('odd records the app could have saved itself never block a restore', checkBackup(odd1) === null, checkBackup(odd1));
+
+      const c = await browser.newContext({ viewport: { width: 390, height: 844 } }); const q = await c.newPage(); const errs = [];
+      q.on('pageerror', e => errs.push(e.message)); q.setDefaultTimeout(8000);
+      await q.goto(URL); await q.waitForSelector('.week'); await q.evaluate(() => { window.__dlgManual = true; });
+      const dump = () => q.evaluate(async () => { const { db, STORES } = await import('./js/db.js'); return JSON.stringify(await Promise.all(STORES.map(s => db.all(s)))); });
+      const pickFile = async (o, name = 'x.json') => { await q.evaluate(() => { location.hash = '#/more'; }); await q.waitForSelector('#restoreFile', { state: 'attached' }); await q.setInputFiles('#restoreFile', { name, mimeType: 'application/json', buffer: Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)) }); await q.waitForSelector('.dlg'); return q.locator('.dlg').innerText(); };
+      const closeDlg = async () => { await q.locator('.dlg button').last().click(); await q.waitForFunction(() => !document.querySelector('.dlg')); };
+      await pickFile(good()); await q.click('.dlg button:has-text("Replace all data")'); await q.waitForFunction(() => /Backup restored/.test(document.body.innerText));
+      const before = await dump();
+      check('a good backup restores exactly', ['"s1"', '"r1"', '"b1"', '"a1"', '"c1"', 'felt <b>good</b>'].every(t => before.includes(t)));
+      await q.evaluate(() => { location.hash = '#/run/r1'; }); await q.waitForSelector('[data-run=date]'); await q.fill('[data-run=date]', ''); await q.click('[data-act=saveRun]'); await q.waitForSelector('.dlg');
+      check('a run cannot be saved without a date', /Date and time are needed/.test(await q.locator('.dlg').innerText())); await closeDlg();
+      const bad = good(); delete bad.data.sessions[0].id; bad.data.bodyweight = [];
+      const said = await pickFile(bad); await closeDlg();
+      const said2 = await pickFile('not json at all'); await closeDlg();
+      check('a damaged file: told so, never offered, and the data is exactly as before', /Restore failed/.test(said) && /damaged \(sessions\)/.test(said) && !/Replace all data/.test(said) && /Not a Lift Run Journey backup/.test(said2) && await dump() === before, said.replace(/\n/g, ' ') + ' | ' + said2.replace(/\n/g, ' '));
+      const undone = await q.evaluate(async () => { const { db } = await import('./js/db.js'); try { await db.replaceAll({ sessions: [{ id: 'new' }], runs: [{ id: 'new' }], activities: [{ noId: 1 }] }); return 'no error'; } catch (e) { return e.name; } });
+      check('a restore that fails halfway is undone completely', undone === 'DataError' && await dump() === before, undone);
+
+      const odd = good(); odd.data.meta = [{ id: 'migrations', value: 5 }];
+      await pickFile(odd); await q.click('.dlg button:has-text("Replace all data")'); await q.waitForFunction(() => /cannot be opened/.test(document.querySelector('.dlg')?.innerText || ''));
+      await closeDlg();
+      const undone2 = await dump();
+      check('a backup the app cannot start with: the old data is put back', ['"s1"', '"r1"', '"b1"', '"a1"', '"c1"'].every(t => undone2.includes(t)) && !undone2.includes('"value":5'), undone2.slice(0, 200));
+
+      // Second lock: even when such text is already in the database, it shows as text and never becomes part of the page.
+      // Round 1: ids too (the lists). Round 2: normal ids, because a page only opens on those.
+      const day = await q.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+      const seed = I => q.evaluate(async ({ X, I, T, day }) => {
+        const { db } = await import('./js/db.js');
+        const set = { w: 10, r: 10, rir: X, rpe: X, doneAt: T, drop: [{ w: 5, r: X }] };
+        const ex = { id: 'e1', name: 'Bench' + X, kind: 'lift', format: 'wr', equipment: 'dumbbell' + X, group: 'chest' + X, step: 2.5, repMin: 8, repMax: 12, load: 'single' };
+        const ses = (id, start, status) => ({ id: id + I, start, end: status === 'done' ? start : null, location: 'Gym' + X, status, sleep: X, notes: X, title: X, entries: [{ exId: 'e1', sets: [set, { ...set, r: X }] }] });
+        await db.replaceAll({ exercises: [ex], sessions: [ses('s1', day + 'T07:00', 'done'), ses('s2', T, 'done'), ses('s3', day + 'T09:00', 'active')],
+          runs: [{ id: 'r1' + I, date: day + 'T07:00', type: 'Easy' + X, distKm: 5, durSec: 1800, avgHr: X, location: 'Gym' + X, notes: X }, { id: 'r2' + I, date: T, type: 'Race', raceName: X, distKm: 5, durSec: 1900, location: X }],
+          races: [{ id: 'c1' + I, name: X, date: '2099-03-01', distKm: X }], bodyweight: [{ id: 'b1' + I, date: '2026-11-01', kg: X }, { id: 'b2' + I, date: '2026-11-02', kg: 70 }],
+          photos: [{ id: 'r1' + I, data: X }, { id: 's1' + I, data: X }], activities: [{ id: 'a1' + I, date: day + 'T06:00', sport: 'bike', setting: X, durSec: 1800, dist: 20, location: X, avgHr: X, notes: X }], meta: [{ id: 'offshorePeriods', value: X }] });
+      }, { X, I, T, day });
+      await seed(X);
+      errs.length = 0;
+      await q.evaluate(() => { location.hash = '#/'; }); await q.reload(); await q.waitForSelector('.week');
+      const inj = {}, seen = {};
+      const look = async (name, click) => { if (click) { await click(); } await q.waitForTimeout(120); inj[name] = await q.locator('.inj').count(); seen[name] = (await q.locator('main').innerText()).includes('class="inj"'); };
+      const go = h => q.evaluate(x => { location.hash = '#/' + x; }, h);
+      await look('home');
+      for (const h of ['history', 'plan', 'progress', 'more', 'exercises', 'races', 'body', 'import', 'exercise/e1']) await look(h, () => go(h));
+      for (const k of ['running', 'overview']) { await go('progress'); await look('progress ' + k, () => q.click(`[data-act=ptab][data-k=${k}]`)); }
+      await seed(''); await q.reload(); await q.waitForSelector('main');
+      for (const [n, sel] of [['session', '.rr[href*="session/s1"]'], ['run', '.rr[href*="run/r1"]'], ['bike', '.rr[href*="run/a1"]']]) { await go('history'); await q.waitForSelector(sel); await look(n, () => q.locator(sel).first().click()); }
+      await go(''); await q.waitForSelector('.resume'); await look('workout', () => q.click('.resume'));
+      if (!await q.locator('[data-act=showHist]').count()) await look('workout open', () => q.locator('[data-act=exOpen]').first().click());
+      await look('exercise history', () => q.locator('[data-act=showHist]').first().click());
+      if (await q.locator('[data-act=histTab][data-k=history]').count()) await look('exercise history list', () => q.click('[data-act=histTab][data-k=history]'));
+      const hit = Object.keys(inj).filter(k => inj[k]);
+      check('HTML inside stored data never becomes part of any page', hit.length === 0 && errs.length === 0, JSON.stringify(inj) + ' ' + errs.join(' | '));
+      check('that text was really on the pages, shown as plain text', ['home', 'history', 'body', 'races', 'session', 'exercises'].every(k => seen[k]), JSON.stringify(seen));
+      await c.close();
+    }
     section('Update keeps existing data (database v1 → v2 adds photos)');
     {
       const c = await browser.newContext(); const q = await c.newPage();

@@ -15,7 +15,7 @@ At https://console.cloud.google.com, with the owner's Google account. If it asks
 1. New project, for example `lift-run-journey`.
 2. **Google Auth Platform** → get started: app name, support email, audience **External**. Add no logo and no extra permissions (scopes): the app asks only for the email address.
 3. **Clients** → create → **Web application** → authorized redirect URI: `https://lift-run-journey.<account name>.workers.dev/api/callback`, exactly like that.
-4. **Audience** → **Publish app**, so not only test users can sign in.
+4. Leave the status on **Testing**. **Publish app** now asks for a home page and privacy policy on an own domain, which comes later. Google exempts apps that ask only for the email address: no list of test users, no warning, no 7-day limit. If Google still refuses someone, add their address in **Audience** → **Test users**.
 
 ## 3. Three secrets
 Cloudflare → **Workers & Pages** → `lift-run-journey` → **Settings** → **Variables and Secrets** → add, type **Secret**:

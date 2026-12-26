@@ -1,5 +1,5 @@
 // Release tests for Lift Run Journey. Run before every pull request:  node tests/run.mjs
-// Needs Node 18+ and Playwright with Chromium (see tests/README.md). Uses only fake data (tests/fixtures.mjs).
+// Needs Node 22.13+ and Playwright with Chromium (see tests/README.md). Uses only fake data (tests/fixtures.mjs).
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -443,11 +443,11 @@ function startServer() {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]);
-    // Like Cloudflare: /index.html redirects to '/', and api/* exists only there. srv.login: undefined = GitHub Pages, 'in' or 'out'.
+    // Like Cloudflare: /index.html redirects to '/', and api/* exists only there. srv.cloud: the real cloud/worker.js with a small local database; without it, GitHub Pages.
     if (p === '/index.html') { res.writeHead(307, { Location: '/' }); res.end(); return; }
-    if (srv.login && p === '/api/me') { res.writeHead(srv.login === 'in' ? 200 : 401, { 'Content-Type': 'application/json' }); res.end('{}'); return; }
-    if (srv.login && p === '/api/login') { srv.login = 'in'; res.writeHead(302, { Location: '/#/more' }); res.end(); return; }
+    if (srv.cloud && p.startsWith('/api/')) { srv.cloud.answer(req, res); return; }
     if (p.endsWith('/')) p += 'index.html';
+    if (srv.cloud && p === '/index.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(fs.readFileSync(path.join(ROOT, 'dist/index.html'))); return; }
     const f = path.join(ROOT, p);
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
@@ -456,8 +456,186 @@ function startServer() {
   return new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv)));
 }
 
-// Chrome itself logs api/me answering 401 (login ended) or 404 (no login here). Both are expected; nothing else is let through.
-const loginAnswer = m => m.location().url.endsWith('/api/me') && /status of 40[14]/.test(m.text());
+// Chrome itself logs api/me answering 401 (not signed in) or having no internet. Both are expected; nothing else is let through.
+const loginAnswer = m => m.location().url.endsWith('/api/me') && /status of 401|ERR_INTERNET_DISCONNECTED/.test(m.text());
+
+// ---------- the login server, with a real database and a fake Google ----------
+const OWNER = 'the.owner@gmail.com', ORIGIN = 'https://app.test';
+function fakeD1() {
+  const { DatabaseSync } = loadSqlite(), db = new DatabaseSync(':memory:');
+  const prep = (sql, args = []) => ({
+    bind: (...a) => prep(sql, a),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+  });
+  return { raw: db, prepare: sql => prep(sql), batch: async list => { db.exec('BEGIN'); try { const out = []; for (const x of list) out.push(await x.run()); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
+}
+function loadSqlite() { const w = process.emitWarning; process.emitWarning = () => {}; try { return require('node:sqlite'); } finally { process.emitWarning = w; } }
+// Google's answer to "trade this code". who: the account; change: what is wrong with the answer.
+const google = { who: null, change: {}, status: 200, asked: [], nonce: '' };
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (to, init) => {
+  if (String(to) !== 'https://oauth2.googleapis.com/token') return realFetch(to, init);
+  google.asked.push(Object.fromEntries(init.body));
+  const t = { iss: 'https://accounts.google.com', aud: 'client-1', exp: Math.floor(Date.now() / 1000) + 3600, nonce: google.nonce, email_verified: true, ...google.who, ...google.change };
+  return new Response(JSON.stringify({ id_token: `x.${Buffer.from(JSON.stringify(t)).toString('base64url')}.y` }), { status: google.status });
+};
+async function cloudServer() {
+  const { default: worker } = await import(pathToFileURL(path.join(ROOT, 'cloud/worker.js')));
+  const env = { DB: fakeD1(), GOOGLE_CLIENT_ID: 'client-1', GOOGLE_CLIENT_SECRET: 'secret-1', OWNER_EMAIL: OWNER };
+  return {
+    env, worker, who: null, // who: the account chosen on Google's page in the browser tests
+    answer: async function (req, res) {
+      const body = await new Promise(r => { let t = ''; req.on('data', d => { t += d; }); req.on('end', () => r(t)); });
+      const r = await worker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, ...(body ? { body } : {}) }), env);
+      // Instead of opening Google, answer as Google would: straight back with a code.
+      const to = r.headers.get('Location');
+      if (to?.startsWith('https://accounts.google.com/')) {
+        const g = new URL(to).searchParams;
+        Object.assign(google, { who: this.who, change: {}, status: 200, nonce: g.get('nonce') });
+        r.headers.set('Location', `${g.get('redirect_uri')}?${new URLSearchParams({ state: g.get('state'), code: 'c' })}`);
+      }
+      const h = {}; r.headers.forEach((v, k) => { if (k !== 'set-cookie') h[k] = v; });
+      res.writeHead(r.status, { ...h, 'set-cookie': r.headers.getSetCookie() }); res.end(await r.text());
+    },
+  };
+}
+// A phone without a browser: keeps its cookies and talks to the worker.
+function phone(srv) {
+  const jar = {};
+  const call = async (p, method = 'GET', body, headers = {}) => {
+    const r = await srv.worker.fetch(new Request(ORIGIN + p, { method, headers: { Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '), ...(method === 'GET' ? {} : { Origin: ORIGIN }), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) }), srv.env);
+    for (const c of r.headers.getSetCookie()) { const [, k, v] = c.match(/^([^=]+)=([^;]*)/); if (v) jar[k] = v; else delete jar[k]; }
+    return r;
+  };
+  // where: what the callback is asked with, to try wrong answers.
+  const signIn = async (who, { change = {}, status = 200, where = q => q } = {}) => {
+    const to = new URL((await call('/api/login')).headers.get('Location'));
+    Object.assign(google, { who, change, status, nonce: to.searchParams?.get('nonce') });
+    return (await call(`/api/callback?${new URLSearchParams(where({ state: to.searchParams.get('state'), code: 'code-1' }))}`)).headers.get('Location');
+  };
+  return { jar, call, signIn };
+}
+const person = (n, email = `person${n}@example.com`) => ({ sub: `google-${n}`, email });
+
+async function cloudTests() {
+  section('Login on Cloudflare (v5.3)');
+  const srv = await cloudServer(), db = srv.env.DB.raw, count = t => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+  const owner = phone(srv), a = phone(srv), b = phone(srv);
+  const first = await a.call('/api/login'), to = new URL(first.headers.get('Location')), q = Object.fromEntries(to.searchParams), trip = first.headers.getSetCookie()[0];
+  check('login goes to Google, asks only for the email, and is protected (state, nonce, PKCE)', to.origin + to.pathname === 'https://accounts.google.com/o/oauth2/v2/auth' && q.scope === 'openid email' && q.redirect_uri === `${ORIGIN}/api/callback` && q.state.length === 43 && q.nonce.length === 43 && q.code_challenge.length === 43 && q.code_challenge_method === 'S256' && !to.href.includes('secret-1'));
+  check('login cookies: only this address, https only, not readable by scripts', /^__Host-lrj-trip=.*; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/.test(trip));
+  check('not signed in: api/me says so, never cached', await a.call('/api/me').then(r => r.status === 401 && r.headers.get('Cache-Control') === 'no-store'));
+  check('someone who is not invited is refused and nothing is kept', await a.signIn(person(1)) === '/#/login/not-invited' && count('users') === 0 && count('devices') === 0 && !a.jar['__Host-lrj']);
+  check('the owner gets in without an invitation', await owner.signIn(person(0, 'the.owner@gmail.com')) === '/' && (await (await owner.call('/api/me')).json()).owner === true);
+  const { createHash } = await import('node:crypto');
+  const sent = google.asked.at(-1);
+  check('the code is traded with the PKCE key that belongs to this login', sent.grant_type === 'authorization_code' && sent.client_secret === 'secret-1' && sent.code_verifier.length === 43 && createHash('sha256').update(sent.code_verifier).digest('base64url').length === 43);
+  check('the database keeps a fingerprint of the login key, not the key', owner.jar['__Host-lrj'].length === 43 && db.prepare('SELECT hash FROM devices').all().every(r => r.hash !== owner.jar['__Host-lrj'] && r.hash === createHash('sha256').update(owner.jar['__Host-lrj']).digest('base64url')));
+  const add = (who, email, m = 'POST') => who.call('/api/people', m, { email });
+  const list = async who => (await (await who.call('/api/people')).json()).people;
+  await add(owner, ' Person1@Example.com ');
+  check('the owner adds a person; spaces and capitals do not matter', (await list(owner)).some(p => p.email === 'person1@example.com' && !p.joined));
+  const wrong = [['wrong state', { where: x => ({ ...x, state: 'A'.repeat(43) }) }], ['no code', { where: x => ({ state: x.state }) }], ['another login (nonce)', { change: { nonce: 'other' } }], ['meant for another app', { change: { aud: 'client-2' } }], ['not from Google', { change: { iss: 'https://evil.test' } }], ['expired', { change: { exp: 1000 } }], ['email not verified', { change: { email_verified: false } }], ['email verified as text', { change: { email_verified: 'false' } }], ['Google refuses the code', { status: 400 }]];
+  for (const [name, o] of wrong) check(`refused: ${name}`, await a.signIn(person(1), o) === '/#/login/failed' && !a.jar['__Host-lrj']);
+  check('a login that was not started on this phone is refused', (await phone(srv).call('/api/callback?state=x&code=y')).headers.get('Location') === '/#/login/failed');
+  check('cancelled at Google: back to the login page', await a.signIn(person(1), { where: x => ({ state: x.state, error: 'access_denied' }) }) === '/#/login/cancelled');
+  check('an invited person gets in, and is not the owner', await a.signIn(person(1, 'Person1@example.com')) === '/' && await a.call('/api/me').then(r => r.json()).then(x => x.email === 'person1@example.com' && x.owner === false));
+  check('the invitation belongs to the first account that used it', await b.signIn({ sub: 'google-other', email: 'person1@example.com' }) === '/#/login/not-invited');
+  for (const m of ['GET', 'POST', 'DELETE']) check(`People is only for the owner: ${m} refused for others and for strangers`, (await a.call('/api/people', m, m === 'GET' ? null : { email: 'x@example.com' })).status === 403 && (await phone(srv).call('/api/people', m, m === 'GET' ? null : { email: 'x@example.com' })).status === 401);
+  check('nobody becomes the owner by saying so', (await a.call('/api/people?owner=true', 'GET', null, { 'X-Email': OWNER, 'Cf-Access-Authenticated-User-Email': OWNER })).status === 403 && !(await list(owner)).some(p => p.email === 'x@example.com'));
+  check('a change sent from another site is refused', (await owner.call('/api/people', 'POST', { email: 'x@example.com' }, { Origin: 'https://evil.test' })).status === 403 && (await owner.call('/api/logout', 'POST', null, { Origin: 'null' })).status === 403);
+  check('nonsense instead of an email is refused', (await Promise.all(['', 'x', 'a@b', '<b>@x.com', 'a b@x.com', `${'a'.repeat(250)}@x.com`].map(e => add(owner, e)))).every(r => r.status === 400));
+  await add(owner, 'first.last@gmail.com');
+  check('Gmail: dots do not matter', await b.signIn(person(2, 'firstlast@gmail.com')) === '/');
+  check('the owner cannot be removed', (await add(owner, 'theowner@gmail.com', 'DELETE')).status === 400);
+  const a2 = phone(srv); await a2.signIn(person(1));
+  check('one person, two phones: the same account', await Promise.all([a, a2].map(x => x.call('/api/me').then(r => r.json()))).then(([x, y]) => x.id === y.id) && count('users') === 3);
+  await add(owner, 'person1@example.com', 'DELETE');
+  check('removing a person signs out all their phones at once and deletes their sign-in', (await a.call('/api/me')).status === 401 && (await a2.call('/api/me')).status === 401 && await a.signIn(person(1)) === '/#/login/not-invited' && count('users') === 2 && count('devices') === 2);
+  check('and nobody else', (await b.call('/api/me')).status === 200 && (await owner.call('/api/me')).status === 200);
+  const old = Date.now() - 20 * 86400000; db.prepare('UPDATE devices SET seen = ?, expires = ?').run(old, old + 180 * 86400000);
+  const again = await b.call('/api/me');
+  check('a login that is used is extended to 6 months again', /Max-Age=15552000/.test(again.headers.getSetCookie()[0] || '') && db.prepare('SELECT MAX(expires) AS e FROM devices').get().e > Date.now() + 179 * 86400000);
+  const key = b.jar['__Host-lrj'];
+  await b.call('/api/logout', 'POST');
+  check('Sign out ends the login on the server too', !b.jar['__Host-lrj'] && (await b.call('/api/me', 'GET', null, { Cookie: `__Host-lrj=${key}` })).status === 401);
+  db.prepare('UPDATE devices SET expires = 1').run();
+  check('an ended login is refused', (await owner.call('/api/me')).status === 401);
+  for (let i = 0; i < 12; i++) await phone(srv).signIn(person(2, 'firstlast@gmail.com'));
+  check('at most 10 phones per person; the oldest go first', count('devices') === 10);
+  await owner.signIn(person(0, OWNER)); for (let i = 0; i < 60; i++) await add(owner, `many${i}@example.com`);
+  check('at most 50 people', count('invites') === 50);
+  check('everything else is not found', (await owner.call('/api/x')).status === 404 && (await owner.call('/api/me', 'POST')).status === 404);
+  const bare = { ...srv, env: { DB: srv.env.DB } }, log = console.error; console.error = () => {};
+  check('without its keys the server lets nobody in', (await phone(bare).call('/api/login')).headers.get('Location') === '/#/login/setup' && (await phone(bare).call('/api/me')).status === 503);
+  const down = { ...srv, env: { ...srv.env, DB: { batch: async () => { throw new Error('down'); } } } }, d = phone(down); d.jar['__Host-lrj'] = 'A'.repeat(43);
+  check('database down: a plain error, no details', await d.call('/api/me').then(async r => r.status === 500 && await r.text() === '{"error":"server"}') && await d.signIn(person(0, OWNER)) === '/#/login/failed');
+  console.error = log;
+}
+
+async function loginPages(browser, srv, URL, errors) {
+  // The login in a real browser: the real worker, a local database.
+  const cloud = srv.cloud = await cloudServer(), lc = await browser.newContext({ viewport: { width: 390, height: 800 } }), l = await lc.newPage();
+  l.on('pageerror', e => errors.push(`login: ${e.message}`)); l.on('console', m => { if (m.type() === 'error' && !loginAnswer(m)) errors.push(`login: ${m.text()}`); });
+  cloud.who = person(9);
+  const text = () => l.locator('main').innerText(), press = async () => { await l.click('.google'); await l.waitForLoadState(); };
+  const inv = (m, email) => cloud.env.DB.raw.prepare(m === 'add' ? 'INSERT INTO invites (key, email, created) VALUES (?1, ?1, 1)' : 'DELETE FROM invites WHERE key = ?1').run(email);
+  await l.goto(URL); await l.waitForSelector('.login');
+  check('Cloudflare: the app opens on the login, without tabs', /Continue with Google/.test(await text()) && await l.locator('.tabbar').count() === 0);
+  for (const h of ['#/more', '#/history', '#/people', '#/workout/x']) { await l.goto(URL + h); await l.waitForTimeout(60); check(`not signed in: ${h} shows the login`, await l.locator('.login').count() === 1 && await l.locator('.tabbar').count() === 0); }
+  await l.goto('about:blank'); await l.goto(`${URL}#/login/constructor`); await l.waitForSelector('.login .note');
+  check('an invented answer in the address shows only the plain message', /Sign-in did not work/.test(await text()) && !/function|native/.test(await text()));
+  await l.goto('about:blank');
+  await l.goto(URL); await l.click('.login a'); await l.waitForSelector('.privacy');
+  check('Privacy opens from the login, in calm words, and Back returns', /No ads\. No tracking\. No selling\./.test(await text())); await l.click('.back'); await l.waitForSelector('.login');
+  await l.waitForTimeout(5400);
+  check('the tagline rolls once and stops on both sentences', await l.evaluate(() => { const e = document.querySelector('.login .tag'), b = e.querySelectorAll('b'); return b[2].textContent === 'Every set. Every kilometer.' && Math.abs(b[2].getBoundingClientRect().top - e.getBoundingClientRect().top) < 1; }));
+  check('login fits the screen without scrolling', await l.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
+  await press(); await l.waitForSelector('.login .note');
+  check('not invited: said plainly, still on the login', /not on the list yet/.test(await text()));
+  inv('add', 'person9@example.com');
+  await press(); await l.waitForSelector('.week');
+  check('invited: Google, then straight into the app', await l.locator('.tabbar').count() === 1);
+  await l.click('.tabbar a:has-text("More")'); await l.waitForSelector('.vline');
+  check('More shows who is signed in; People is not there for others', /person9@example\.com/.test(await text()) && /Sign out/.test(await text()) && !/People/.test(await text()));
+  await l.goto(`${URL}#/people`); await l.waitForTimeout(100);
+  check('#/people typed by hand: nothing to see', /Only the owner/.test(await text()) && await l.locator('#inviteEmail').count() === 0);
+  await l.goto(`${URL}#/body`); await l.fill('#bwKg', '71.5'); await l.click('[data-act=saveBw]'); await l.waitForSelector('.bwv');
+  const swOn = await l.evaluate(() => navigator.serviceWorker.ready.then(() => true)); await lc.setOffline(true); await l.goto(URL); await l.waitForSelector('.week');
+  check('signed in once: the app opens without internet', swOn && await l.locator('.tabbar').count() === 1); await lc.setOffline(false);
+  inv('del', 'person9@example.com'); await l.goto(`${URL}#/more`); await l.reload(); await l.waitForSelector('text=Login ended');
+  check('login ended: the app stays open with its data and offers "Sign in again"', /Sign in again/.test(await text()) && await l.locator('.bk').count() === 1);
+  inv('add', 'person8@example.com'); cloud.who = person(8); await l.click('button:has-text("Sign in again")'); await l.waitForSelector('.dlg');
+  check('another account on this phone is refused; the data stays with its owner', /training of another account/.test(await l.locator('.dlg').innerText()) && await l.evaluate(() => JSON.parse(localStorage.getItem('lrj-account')).email) === 'person9@example.com' && cloud.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM devices d JOIN users u ON u.id = d.user_id WHERE u.sub = ?').get('google-8').n === 0);
+  await l.click('.dlg [data-ok]'); await l.waitForFunction(() => !document.querySelector('.dlg'));
+  inv('add', 'person9@example.com'); cloud.who = person(9); await l.click('.tabbar a:has-text("More")'); await l.click('button:has-text("Sign in again")'); await l.waitForSelector('.week'); await l.waitForTimeout(150);
+  await l.click('.tabbar a:has-text("More")'); await l.waitForSelector('text=Signed in');
+  await l.click('button:has-text("Sign out")'); await l.waitForSelector('.dlg'); await l.click('.dlg [data-ok]'); await l.waitForSelector('.login');
+  check('Sign out closes the app and ends the login on the server', cloud.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM devices').get().n === 0);
+  await l.reload(); await l.waitForSelector('.login'); await press(); await l.waitForSelector('.week'); await l.goto(`${URL}#/body`);
+  check('signing in again: the training is still there', /71\.5/.test(await text()));
+  const oc = await browser.newContext({ viewport: { width: 390, height: 800 } }), o = await oc.newPage();
+  o.on('pageerror', e => errors.push(`owner: ${e.message}`));
+  await oc.addInitScript(() => { window.__shared = null; navigator.share = async x => { window.__shared = x; }; });
+  cloud.who = person(0, OWNER);
+  await o.goto(URL); await o.waitForSelector('.login'); await o.click('.google'); await o.waitForSelector('.week');
+  await o.click('.tabbar a:has-text("More")'); await o.click('.row:has-text("People")'); await o.waitForSelector('.mail');
+  const rows = () => o.locator('.list .row').allInnerTexts();
+  await o.fill('#inviteEmail', 'not an email'); await o.click('[data-act=invite]'); await o.waitForSelector('.toast');
+  check('People: a wrong address is refused and stays in the field', /does not look like/.test(await o.locator('.toast').last().innerText()) && await o.inputValue('#inviteEmail') === 'not an email');
+  await o.fill('#inviteEmail', 'New.Person@example.com'); await o.click('[data-act=invite]'); await o.waitForSelector('.mail:has-text("new.person")');
+  check('People: the owner adds a person', (await rows()).some(x => /new\.person@example\.com\s+Not signed in yet/.test(x)) && (await rows()).some(x => /the\.owner@gmail\.com\s+You/.test(x)));
+  await o.click('[data-act=sendLink]');
+  check('People: Send the link shares only the address of the app', await o.evaluate(() => window.__shared.url === `${location.origin}/` && !/@/.test(JSON.stringify(window.__shared))));
+  await o.click('[aria-label="Remove new.person@example.com"]'); await o.waitForSelector('.dlg'); await o.click('.dlg [data-ok]'); await o.waitForFunction(() => !document.body.innerText.includes('new.person'));
+  check('People: the owner removes a person; the owner has no Remove button', cloud.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM invites WHERE key = ?').get('new.person@example.com').n === 0 && await o.locator('[aria-label*="the.owner"]').count() === 0);
+  const badge = []; for (const h of ['#/people', '#/more', '#/privacy']) { await o.goto(URL + h); await o.waitForTimeout(150); badge.push(await o.evaluate(() => document.documentElement.scrollWidth)); }
+  check('login pages: nothing is wider than the screen', badge.every(w => w <= 390), badge.join());
+  await lc.close(); await oc.close();
+  delete srv.cloud;
+}
 
 async function browserTests() {
   const { chromium } = loadPlaywright();
@@ -941,36 +1119,18 @@ async function browserTests() {
     await ctx.setOffline(false);
     section('Cloudflare: login and files');
     {
-      const { default: worker } = await import(pathToFileURL(path.join(ROOT, 'cloud/worker.js')));
-      const call = (p, access, init) => worker.fetch(new Request('https://app.test' + p, init), {}, { access });
-      const as = email => ({ getIdentity: async () => ({ email }) });
-      const me = await call('/api/me', as('Someone@Example.com'));
-      check('api/me: the signed-in email, in lower case, never cached', me.status === 200 && (await me.json()).email === 'someone@example.com' && me.headers.get('Cache-Control') === 'no-store');
-      check('api/me: refused without a checked login, also with a faked header', (await call('/api/me')).status === 403 && (await call('/api/me', undefined, { headers: { 'Cf-Access-Jwt-Assertion': 'x', 'Cf-Access-Authenticated-User-Email': 'a@example.com' } })).status === 403);
-      const back = await call('/api/login', as('a@example.com'));
-      check('api/login leads back into the app; anything else is not found', back.status === 302 && back.headers.get('Location') === '/#/more' && (await call('/api/x', as('a@example.com'))).status === 404 && (await call('/api/me', as('a@example.com'), { method: 'POST' })).status === 404);
       execFileSync(process.execPath, [path.join(ROOT, 'cloud/build.mjs')]);
       const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.relative(path.join(ROOT, 'dist'), path.join(d, e.name)).split(path.sep).join('/')]));
       const site = walk(path.join(ROOT, 'dist')).sort(), want = [...new Set(['_headers', 'index.html', 'sw.js', 'fonts/OFL.txt', 'js/BODY-LICENSE.txt', ...swFiles])].sort();
       check('the site holds only the app: no tests, SPEC or design files', site.join() === want.join(), site.filter(f => !want.includes(f)).concat(want.filter(f => !site.includes(f))).join());
+      check('only the Cloudflare copy has a login', fs.readFileSync(path.join(ROOT, 'dist/index.html'), 'utf8').includes('<html lang="en" data-cloud>') && !fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').includes('data-cloud'));
       const hdr = fs.readFileSync(path.join(ROOT, 'dist/_headers'), 'utf8'), meta = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').match(/Security-Policy" content="([^"]+)"/)[1];
       check('Cloudflare sends the same security rules as index.html, and no other site can frame the app', hdr.includes(`Content-Security-Policy: ${meta}; frame-ancestors 'none'\n`) && /X-Frame-Options: DENY/.test(hdr) && /nosniff/.test(hdr));
       const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')), lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8')), locked = Object.entries(lock.packages).filter(([k]) => k);
       check('the deploy tool is one fixed version; every package has a fingerprint and comes from npm', /^\d+\.\d+\.\d+$/.test(pkg.devDependencies.wrangler) && !pkg.dependencies && lock.packages['node_modules/wrangler'].version === pkg.devDependencies.wrangler && locked.length > 0 && locked.every(([, v]) => /^sha512-/.test(v.integrity) && v.resolved.startsWith('https://registry.npmjs.org/')) && /^ignore-scripts=true$/m.test(fs.readFileSync(path.join(ROOT, '.npmrc'), 'utf8')));
-      check('no email address in the Cloudflare files', !['wrangler.jsonc', 'cloud/worker.js', 'cloud/build.mjs'].some(f => /[\w.]+@[\w-]+\.\w+/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));
+      check('no email address in the Cloudflare files', !['wrangler.jsonc', 'cloud/worker.js', 'cloud/build.mjs', 'js/cloud.js'].some(f => /[\w.]+@[\w-]+\.\w+/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));
 
-      srv.login = 'out';
-      await p.reload(); await p.waitForSelector('main'); await tab('More');
-      check('login ended: the app still opens, with its data', await p.locator('.bk').count() === 1);
-      await p.evaluate(() => { window.__dlgManual = true; });
-      await p.click('button[data-act=checkUpdate]'); await p.waitForSelector('.dlg');
-      check('login ended: Check for updates offers "Sign in"', /Sign in to update/.test(await p.locator('.dlg').innerText()));
-      await p.click('.dlg button:has-text("Sign in")'); await p.waitForFunction(() => !document.querySelector('.dlg') && document.querySelector('.bk'));
-      check('Sign in goes to the login (not the offline copy) and comes back to More', srv.login === 'in' && p.url().endsWith('/#/more'), p.url());
-      await p.click('button[data-act=checkUpdate]');
-      await p.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /latest version/.test(t.textContent)), null, { timeout: 8000 }).catch(() => {});
-      check('signed in: Check for updates works as before', (await p.locator('.toast').allInnerTexts()).some(t => /latest version/.test(t)));
-      delete srv.login;
+      await loginPages(browser, srv, URL, errors);
     }
     section('A bad backup file cannot harm the data (v5.2)');
     {
@@ -1405,6 +1565,7 @@ async function browserTests() {
 }
 
 unitTests();
+await cloudTests();
 await browserTests();
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

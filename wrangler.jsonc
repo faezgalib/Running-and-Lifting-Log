@@ -1,5 +1,6 @@
 // Cloudflare settings. Every merge to main is deployed by Cloudflare (Workers Builds).
-// Who may open the app (invited emails) is set in the Cloudflare dashboard, never here: this file is in the repo.
+// The keys (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, OWNER_EMAIL) are Secrets in the Cloudflare dashboard, never here: this file is in the repo.
+// The database is made by the first deploy and found again by its name. Never change database_name: that would start an empty one.
 {
   "name": "lift-run-journey",
   "main": "cloud/worker.js",
@@ -7,5 +8,6 @@
   "workers_dev": true,
   "preview_urls": false,
   "build": { "command": "node cloud/build.mjs" },
-  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] }
+  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "lift-run-journey" }]
 }

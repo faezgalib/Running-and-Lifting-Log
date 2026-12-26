@@ -1,22 +1,188 @@
-// The small server behind the app on Cloudflare. The app's own files are served as static files (see wrangler.jsonc);
-// only /api/* runs this code. Cloudflare Access stands in front of everything: only invited emails get this far.
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+// The small server behind the app on Cloudflare. The app's own files are static (see wrangler.jsonc); only /api/* runs this code.
+// Login: the person signs in at Google, Google sends them back with a one-time code, and this server trades that code for
+// their checked email address. Only invited emails get in. No Google script ever runs inside the app.
+// Secrets, set in the Cloudflare dashboard and never in this repo: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, OWNER_EMAIL.
 
-// Who is signed in. Only ctx.access counts: Cloudflare fills it after checking the login. Headers and cookies can be faked.
-async function emailOf(ctx) {
-  try { return (await ctx.access?.getIdentity())?.email?.trim().toLowerCase() || null; } catch (e) { return null; }
+const SCHEMA = [
+  // Who may sign in. "sub" is Google's fixed number for an account: the first account that uses an invitation keeps it.
+  'CREATE TABLE IF NOT EXISTS invites (key TEXT PRIMARY KEY, email TEXT NOT NULL, sub TEXT, created INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, sub TEXT NOT NULL UNIQUE, email TEXT NOT NULL, created INTEGER NOT NULL)',
+  // One row per signed-in phone. Only a fingerprint (hash) of its login key is kept, so this table cannot be used to sign in.
+  'CREATE TABLE IF NOT EXISTS devices (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, seen INTEGER NOT NULL, expires INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS invites_sub ON invites (sub)',
+  'CREATE INDEX IF NOT EXISTS devices_user ON devices (user_id)',
+];
+const DAY = 86400000, LOGIN_DAYS = 180, MAX_PHONES = 10, MAX_PEOPLE = 50;
+const KEY = '__Host-lrj', TRIP = '__Host-lrj-trip'; // __Host-: only this exact address can set or read them, over https
+
+const HEAD = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
+const json = (body, status = 200, cookie) => new Response(JSON.stringify(body), { status, headers: { ...HEAD, 'Content-Type': 'application/json', ...(cookie ? { 'Set-Cookie': cookie } : {}) } });
+function redirect(to, ...cookies) {
+  const h = new Headers({ ...HEAD, Location: to });
+  for (const c of cookies) h.append('Set-Cookie', c);
+  return new Response(null, { status: 302, headers: h });
+}
+const setCookie = (name, value, seconds) => `${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`;
+const getCookie = (request, name) => (request.headers.get('Cookie') || '').split(/;\s*/).find(c => c.startsWith(name + '='))?.slice(name.length + 1) || '';
+
+const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const secret = () => b64(crypto.getRandomValues(new Uint8Array(32)));
+const sha256 = async text => b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
+const isSecret = s => /^[\w-]{43}$/.test(s);
+
+const cleanEmail = v => String(v ?? '').trim().toLowerCase();
+const isEmail = v => v.length <= 254 && /^[^\s@<>"',;:\\()[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v);
+// Gmail ignores dots and anything after "+", so an invitation typed without the dot still finds its owner.
+function emailKey(v) {
+  const [name, host] = cleanEmail(v).split('@');
+  return host === 'gmail.com' || host === 'googlemail.com' ? `${name.split('+')[0].replace(/\./g, '')}@gmail.com` : `${name}@${host}`;
 }
 
-export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    if (request.method !== 'GET') return json({ error: 'not found' }, 404);
-    // Opening this page while signed out shows the login first; afterwards it leads back into the app.
-    if (url.pathname === '/api/login') return new Response(null, { status: 302, headers: { Location: '/#/more', 'Cache-Control': 'no-store' } });
-    if (url.pathname === '/api/me') {
-      const email = await emailOf(ctx);
-      return email ? json({ email }) : json({ error: 'no verified login' }, 403);
+const ready = new WeakSet();
+async function database(env) {
+  if (!ready.has(env.DB)) { await env.DB.batch(SCHEMA.map(s => env.DB.prepare(s))); ready.add(env.DB); }
+  return env.DB;
+}
+const isSetUp = env => !!(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && isEmail(cleanEmail(env.OWNER_EMAIL)));
+
+// Who is asking? Always read from the login key, never from anything the request says about itself.
+// The invitation is checked here too, on every request, so removing a person works at once.
+async function whoIs(request, env) {
+  const key = getCookie(request, KEY);
+  if (!isSecret(key)) return null;
+  const db = await database(env), hash = await sha256(key), now = Date.now();
+  const row = await db.prepare('SELECT d.seen, u.id, u.sub, u.email FROM devices d JOIN users u ON u.id = d.user_id WHERE d.hash = ? AND d.expires > ? AND EXISTS (SELECT 1 FROM invites i WHERE i.sub = u.sub)').bind(hash, now).first();
+  if (!row) return null;
+  return { key, hash, seen: row.seen, id: row.id, sub: row.sub, email: row.email, owner: emailKey(row.email) === emailKey(env.OWNER_EMAIL) };
+}
+
+// ---------- signing in ----------
+async function login(url, env) {
+  if (!isSetUp(env)) return redirect('/#/login/setup');
+  const state = secret(), nonce = secret(), verifier = secret();
+  const to = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  to.search = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/api/callback`, response_type: 'code', scope: 'openid email',
+    state, nonce, code_challenge: await sha256(verifier), code_challenge_method: 'S256', prompt: 'select_account',
+  });
+  return redirect(to.href, setCookie(TRIP, `${state}.${nonce}.${verifier}`, 600));
+}
+
+async function callback(request, url, env) {
+  const end = setCookie(TRIP, '', 0), fail = why => redirect(`/#/login/${why}`, end);
+  if (!isSetUp(env)) return fail('setup');
+  // The answer must belong to a login started on this same phone in the last 10 minutes.
+  const [state, nonce, verifier] = getCookie(request, TRIP).split('.');
+  if (!isSecret(state || '') || !isSecret(nonce || '') || !isSecret(verifier || '') || url.searchParams.get('state') !== state) return fail('failed');
+  if (url.searchParams.get('error')) return fail(url.searchParams.get('error') === 'access_denied' ? 'cancelled' : 'failed');
+  const code = url.searchParams.get('code');
+  if (!code || code.length > 2048) return fail('failed');
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: `${url.origin}/api/callback`, grant_type: 'authorization_code', code_verifier: verifier }),
+  });
+  if (!r.ok) return fail('failed');
+  const who = readIdToken((await r.json()).id_token, env, nonce);
+  if (!who) return fail('failed');
+
+  const db = await database(env), now = Date.now(), key = emailKey(who.email);
+  if (key === emailKey(env.OWNER_EMAIL)) await db.prepare('INSERT OR IGNORE INTO invites (key, email, created) VALUES (?, ?, ?)').bind(key, who.email, now).run();
+  // The invitation is taken by the first Google account that uses it. Another account with the same address is refused.
+  const took = await db.prepare('UPDATE invites SET sub = ? WHERE key = ? AND (sub IS NULL OR sub = ?)').bind(who.sub, key, who.sub).run();
+  if (took.meta.changes !== 1) return fail('not-invited');
+  const user = await db.prepare('INSERT INTO users (id, sub, email, created) VALUES (?, ?, ?, ?) ON CONFLICT (sub) DO UPDATE SET email = excluded.email RETURNING id').bind(crypto.randomUUID(), who.sub, who.email, now).first();
+  const token = secret(), old = getCookie(request, KEY);
+  await db.batch([
+    db.prepare('DELETE FROM devices WHERE expires <= ? OR hash = ?').bind(now, await sha256(old)),
+    db.prepare('INSERT INTO devices (hash, user_id, seen, expires) VALUES (?, ?, ?, ?)').bind(await sha256(token), user.id, now, now + LOGIN_DAYS * DAY),
+    db.prepare('DELETE FROM devices WHERE user_id = ? AND hash NOT IN (SELECT hash FROM devices WHERE user_id = ? ORDER BY seen DESC, rowid DESC LIMIT ?)').bind(user.id, user.id, MAX_PHONES),
+  ]);
+  return redirect('/', end, setCookie(KEY, token, LOGIN_DAYS * 86400));
+}
+
+// The token comes straight from Google over https, so Google's rules allow reading it without checking its signature.
+// Everything else is checked: made by Google, for this app, for this login, still valid, with a verified email.
+function readIdToken(token, env, nonce) {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const t = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), c => c.charCodeAt(0))));
+    const ok = ['https://accounts.google.com', 'accounts.google.com'].includes(t.iss) && t.aud === env.GOOGLE_CLIENT_ID
+      && t.exp * 1000 > Date.now() && t.nonce === nonce && t.email_verified === true && typeof t.sub === 'string' && t.sub && isEmail(cleanEmail(t.email));
+    return ok ? { sub: t.sub, email: cleanEmail(t.email) } : null;
+  } catch (e) { return null; }
+}
+
+// ---------- the app's questions ----------
+async function me(request, env) {
+  const who = await whoIs(request, env);
+  if (!who) return json({ error: 'signed out' }, 401);
+  let renewed; // used at least once every 6 months, a login never ends
+  if (Date.now() - who.seen > DAY) {
+    await env.DB.prepare('UPDATE devices SET seen = ?, expires = ? WHERE hash = ?').bind(Date.now(), Date.now() + LOGIN_DAYS * DAY, who.hash).run();
+    renewed = setCookie(KEY, who.key, LOGIN_DAYS * 86400);
+  }
+  return json({ id: who.id, email: who.email, owner: who.owner }, 200, renewed);
+}
+
+async function logout(request, env) {
+  const key = getCookie(request, KEY);
+  if (isSecret(key)) await (await database(env)).prepare('DELETE FROM devices WHERE hash = ?').bind(await sha256(key)).run();
+  return json({ ok: true }, 200, setCookie(KEY, '', 0));
+}
+
+// Only the owner may see, add or remove people. This check is the lock; hiding the page in the app is only tidiness.
+async function people(request, env) {
+  const who = await whoIs(request, env);
+  if (!who) return json({ error: 'signed out' }, 401);
+  if (!who.owner) return json({ error: 'only the owner' }, 403);
+  const db = env.DB;
+  if (request.method !== 'GET') {
+    const text = await request.text();
+    let email = '';
+    try { if (text.length < 1000) email = cleanEmail(JSON.parse(text).email); } catch (e) { /* refused below */ }
+    if (!isEmail(email)) return json({ error: 'email' }, 400);
+    const key = emailKey(email);
+    if (request.method === 'POST') {
+      const { n } = await db.prepare('SELECT COUNT(*) AS n FROM invites WHERE key <> ?').bind(key).first();
+      if (n >= MAX_PEOPLE) return json({ error: 'full' }, 400);
+      await db.prepare('INSERT OR IGNORE INTO invites (key, email, created) VALUES (?, ?, ?)').bind(key, email, Date.now()).run();
+    } else {
+      const { sub } = await db.prepare('SELECT sub FROM invites WHERE key = ?').bind(key).first() || {};
+      if (key === emailKey(env.OWNER_EMAIL) || (sub && sub === who.sub)) return json({ error: 'owner' }, 400);
+      await db.batch([
+        db.prepare('DELETE FROM devices WHERE user_id IN (SELECT id FROM users WHERE sub = ?)').bind(sub ?? null),
+        db.prepare('DELETE FROM users WHERE sub = ?').bind(sub ?? null),
+        db.prepare('DELETE FROM invites WHERE key = ? OR sub = ?').bind(key, sub ?? null),
+      ]);
     }
-    return json({ error: 'not found' }, 404);
+  }
+  const { results } = await db.prepare('SELECT key, email, sub FROM invites ORDER BY created, email').all();
+  return json({ people: results.map(p => ({ email: p.email, joined: !!p.sub, owner: p.key === emailKey(env.OWNER_EMAIL) })) });
+}
+
+const ROUTES = {
+  'GET /api/login': (request, url, env) => login(url, env),
+  'GET /api/callback': callback,
+  'GET /api/me': (request, url, env) => me(request, env),
+  'POST /api/logout': (request, url, env) => logout(request, env),
+  'GET /api/people': (request, url, env) => people(request, env),
+  'POST /api/people': (request, url, env) => people(request, env),
+  'DELETE /api/people': (request, url, env) => people(request, env),
+};
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url), run = ROUTES[`${request.method} ${url.pathname}`];
+    if (!run) return json({ error: 'not found' }, 404);
+    // A change must come from the app itself. A browser always says which site a change comes from.
+    if (request.method !== 'GET' && request.headers.get('Origin') !== url.origin) return json({ error: 'wrong origin' }, 403);
+    const page = url.pathname === '/api/login' || url.pathname === '/api/callback';
+    try {
+      if (!page && !isSetUp(env)) return json({ error: 'not set up' }, 503);
+      return await run(request, url, env);
+    } catch (e) {
+      console.error(url.pathname, e?.message); // never the address with its code, a cookie or an email
+      return page ? redirect('/#/login/failed', setCookie(TRIP, '', 0)) : json({ error: 'server' }, 500);
+    }
   },
 };

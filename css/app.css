@@ -343,3 +343,18 @@ header.top.sub { margin-bottom: 22px; } .bk { margin-top: 14px; } .race { align-
 .link, h2 a, .exname, .seg.sm button, .exopen .h .ib { position: relative; } .link::after, h2 a::after, .exname::after, .seg.sm button::after, .exopen .h .ib::after { content: ''; position: absolute; inset: -14px -8px; } .link::after { inset: -3px -8px; } .ex2 .exname::after { inset: -12px 0 -14px; } .seg.sm button::after { inset: -5px 0; } .exopen .h .ib::after { inset: -2px; } .exopen .exname::after { inset: -6px 0; } .exopen .tools .btn { min-height: 44px; }
 .ex2 .link, .exopen .tg .link { z-index: 1; } 
 .rhero .two { margin-top: 18px; }
+
+/* ---------- login (Cloudflare only) ---------- */
+#app.solo main:has(.login) { padding-top: 0; }
+.login { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; padding: calc(24px + env(safe-area-inset-top)) 4px calc(24px + env(safe-area-inset-bottom)); } .login .mid { flex: 1; display: grid; align-content: center; justify-items: center; text-align: center; padding: 20px 0 32px; }
+.login .lo { width: 156px; overflow: visible; } .login h1 { font-size: 38px; line-height: 1.1; letter-spacing: -.036em; margin-top: 44px; }
+.login .tag { margin: 12px 0 0; width: 100%; height: 1.5em; overflow: hidden; font-size: 19px; line-height: 1.5; letter-spacing: -.012em; color: var(--soft); -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.login .tag > span { display: block; transition: transform .8s var(--roll); } .login .tag b { display: block; height: 1.5em; font-weight: 500; }
+.login .bot { text-align: center; } .login .note { margin: 0 0 18px; font-size: 16px; color: var(--text); text-wrap: balance; }
+.google { appearance: none; width: 100%; height: 56px; border: 0; border-radius: 28px; background: #131314; color: #e3e3e3; box-shadow: inset 0 0 0 1px #8e918f; font: inherit; font-size: 17px; font-weight: 600; letter-spacing: -.01em; display: flex; align-items: center; justify-content: center; gap: 12px; cursor: pointer; } .google:active { background: #1f2022; } .google:disabled { opacity: .6; }
+.login .ft { margin: 8px 0 0; font-size: 14px; color: var(--dim); } .login .ft a { display: inline-block; color: var(--soft); padding: 12px 6px; margin: 0 -6px; }
+.fresh .login .pl { animation: plin .75s calc(var(--k) * 110ms + .1s) var(--spring) both; } .fresh .login .rd { transform-origin: 176px 77px; animation: rodin .5s var(--ease) both; } .login .zz { stroke-dasharray: 380; } .fresh .login .zz { animation: zzin 1s .75s var(--ease) both; }
+.fresh .login .tag, .fresh .login .bot { animation: fadein .7s 1.35s var(--ease) both; } .fresh .login .bot { animation-delay: 1.6s; }
+@keyframes plin { from { transform: translateX(var(--x)); opacity: 0; } 50% { opacity: 1; } to { transform: none; opacity: 1; } } @keyframes rodin { from { transform: scaleX(0); } to { transform: none; } } @keyframes zzin { from { stroke-dashoffset: 380; } to { stroke-dashoffset: 0; } }
+.privacy h2 { font-size: 18px; margin: 26px 0 4px; } .privacy p:not(.lead) { margin: 0; font-size: 16px; line-height: 1.5; color: var(--soft); text-wrap: pretty; } .privacy { padding-bottom: 32px; }
+.list .row .mail { overflow-wrap: anywhere; } .card.form > .small:last-child { margin-bottom: 0; }

@@ -15,6 +15,10 @@ for (const f of files) {
   fs.mkdirSync(path.dirname(path.join(OUT, f)), { recursive: true });
   fs.copyFileSync(path.join(ROOT, f), path.join(OUT, f));
 }
+// The mark that switches the login on. Only Cloudflare gets it, so the app on GitHub Pages stays without a login.
+const page = path.join(OUT, 'index.html'), html = fs.readFileSync(page, 'utf8');
+if (!html.includes('<html lang="en">')) throw new Error('index.html: <html lang="en"> not found, the login would be missing');
+fs.writeFileSync(page, html.replace('<html lang="en">', '<html lang="en" data-cloud>'));
 // Extra protection on Cloudflare: the same rules as in index.html, and no other site can show the app inside its own page.
 const csp = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
 fs.writeFileSync(path.join(OUT, '_headers'), `/*

@@ -4,7 +4,7 @@ Personal lifting + running + mobility log. Offline-first, single user, no accoun
 
 ## Principles
 - Works fully offline (installable PWA on Android). Data lives only on the phone (IndexedDB).
-- No Strava/Hevy sync. Backup = manual export file, until the automatic backup is built (see Cloudflare). On Cloudflare the app is behind a login for invited emails; training data still stays on the phone.
+- No Strava/Hevy sync. Backup = manual export file, until automatic saving is built (see Cloudflare). On Cloudflare the app has a login for invited people; training data still stays on the phone.
 - English UI, dark theme, simple. No exercise "how to", no rest timer.
 - Code is public; training data is never committed to the repo.
 
@@ -249,21 +249,36 @@ Keep it to these; no new colours for other features.
 - Service worker is cache-first: opening the app uses no data except the browser's ~1 KB check of `sw.js`.
 - The full app (~180 KB with the font) downloads again only when `VERSION` in `sw.js` changes.
 - A new version reloads the app automatically, except while a session or run is being logged.
-- The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet"). On Cloudflare, when the login has ended: "Sign in to update".
+- The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet").
 - Pull-to-refresh is disabled, so pulling the screen down never reloads the app like a web page.
 - Text on screen cannot be selected (fields you type in can), so tapping or pressing text never opens Chrome's Touch to Search or the iPhone copy menu.
 - Every release: bump `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` (shown at the bottom of More).
 
-## Cloudflare (v5.2, being tested)
-The app moves from GitHub Pages to Cloudflare so it can be shared by invitation, and so a backup can follow the login. Three stages:
-1. **Move and login (v5.2)**: Cloudflare serves the app; Cloudflare Access lets in only invited emails, with a one-time code by email. It must work from the home screen on Android and iPhone before anything is built on it. GitHub Pages stays as the way back.
-2. **Automatic backup**: each person switches it on; records are locked on the phone with their own password before they are sent, so the owner of the Cloudflare account cannot read them. Stored per record, so syncing several devices can be added later.
-3. **Invitations**: own domain, privacy page, delete my data, then the repo becomes private.
+## Cloudflare (v5.3, being tested)
+Goal: like any normal app. Sign in, and it opens; later, everything is saved to the account without manual backups. Google sign-in; the owner of the Cloudflare account can technically read stored data, as with Hevy. (Dropped: Cloudflare Access, which asks for a card or ends every login after 7 days; invitation codes; a separate backup password.)
+1. **Login only (v5.3)**: no training data is sent. Must work from the home screen on Android and iPhone before step 2. GitHub Pages stays as it was, without a login, as the way back.
+2. **Automatic saving (v5.4)**: every record goes to the account by itself; a new phone gets everything back. Two weeks with trial data first.
+3. **Others**: family on the free address; outsiders only after an own domain and "delete my account".
 
-How it is built: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/`), `cloud/worker.js` (`api/me` = who is signed in, `api/login` = through the login and back to More). The service worker never answers `api/` from the cache, or the login page would never show. Invited emails live only in the Cloudflare dashboard. A login lasts at most a month; when it ends the app keeps working offline with all its data, and only updates wait. Set-up steps: `cloud/README.md`.
+**What people see**
+- Login page: logo, "Every set. Every kilometer." (rolls once and stops, one color), Continue with Google, "Invite only · Privacy". It appears only when nobody has signed in on this phone, or after Sign out.
+- Signed in once, the app opens without internet. A login lasts 6 months from its last use. If it ends, or the person is removed, the app stays open with all its data and More shows "Login ended" with "Sign in again".
+- More → Account: who is signed in, Privacy, Sign out. **People only for the owner**: add, remove, send the link. No email is sent by the app.
+- One phone, one person: a phone with training on it refuses another account.
+- Privacy page: short and calm. It must stay true to what is built; update it with v5.4.
+
+**How it is built**: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/` and marks `<html data-cloud>`, which switches the login on), `cloud/worker.js` (`api/login`, `api/callback`, `api/me`, `api/logout`, `api/people`), `js/cloud.js` (the app's side), a D1 database (`invites`, `users`, `devices`). The service worker never answers `api/`. Set-up steps: `cloud/README.md`.
+
+**Rules of the login**
+- Google by page redirect only (state, nonce, PKCE); never a Google script. Only the email address is asked for.
+- The first Google account that uses an invitation keeps it. Gmail dots and "+…" are ignored when matching.
+- The owner is the address in the secret `OWNER_EMAIL`. The server checks this on every request; hiding People in the app is only tidiness.
+- The login key is a `__Host-` cookie scripts cannot read; the database keeps only its hash. The invitation is checked on every request, so removing someone works at once. Changes are accepted only from the app's own address.
+- Limits: 50 people, 10 phones per person. If the free daily limit is used up, signing in waits until 07:00 WIB; the app itself keeps working.
+- Known gap: on iPhone, a login from the home screen may finish in another window. The app looks again when it returns to the front; if that is not enough, v5.3.x adds a confirm-the-number step.
 
 ## Security
-- Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts. The only request the app makes itself is to `api/` on its own address (v5.2: `api/me`, when Check for updates is tapped).
+- Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts. The only requests the app makes itself are to `api/` on its own address, and only on Cloudflare: who is signed in, sign out, and the owner's People list. On GitHub Pages it makes none.
 - `main` is protected by the `protect-main` ruleset (no deletion, no force push, pull request required).
 - A backup is checked before it is offered (`checkBackup`): ids, dates, numbers and photos must be what they claim to be. A file that fails is refused and nothing changes. Restore replaces everything in one step; if any part fails, all old data stays (v5.2; before, a damaged file could erase data).
 - Everything that comes from stored data goes through `esc()` before it is drawn, ids and numbers too. The tests put HTML in every field and open every page.

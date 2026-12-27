@@ -14,13 +14,14 @@ import {
   generate as genProgram, PRIORITIES, EQUIPMENT, MACHINES, SPLIT_OPTIONS, defaultSplit, SLOTS_BY_SETS, NAME as MUSCLE_LABEL,
   programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock, MULTI_PRESS,
 } from './program.js';
+import { CLOUD, getAccount, setAccount, checkLogin, signOut, people, samePerson } from './cloud.js';
 
 // ---------- state ----------
 const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], meta: {}, activities: [] };
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v5.2';
+const APP_VERSION = 'v5.3';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -138,14 +139,6 @@ function ask(message, { title = '', ok = 'OK', cancel = 'Cancel', danger = false
     wrap.querySelector('[data-ok]').focus();
   });
 }
-// On Cloudflare the app sits behind a login (invited emails). True only when that login has ended; on an address
-// without a login (GitHub Pages) there is no api/me, so this is false. The only request the app itself ever makes.
-async function signedOut() {
-  try {
-    const r = await fetch('api/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, redirect: 'manual', cache: 'no-store' });
-    return r.status === 401 || r.type === 'opaqueredirect';
-  } catch (e) { return false; }
-}
 const tell = (message, title = '') => ask(message, { title, cancel: null });
 // Called from popstate: the dialog's history entry is gone, so close it and answer.
 function closeDialog() {
@@ -174,6 +167,7 @@ const ICONS = {
   import: 'M12 4v11M7 10l5 5 5-5M5 20h14', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   faster: 'M4 16l6-6 4 4 6-7M15 7h5v5', plus: 'M12 5v14M5 12h14',
   up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', x: 'M6 6l12 12M18 6L6 18',
+  user: 'M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6', users: 'M5.5 8.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 19.5c.7-3.5 3.2-5.2 6.5-5.2s5.8 1.7 6.5 5.2M15.5 5.3a3.5 3.5 0 0 1 0 6.400M18 14.8c1.900.7 3.100 2.3 3.5 4.7', out: 'M10 4H5v16h5M9.5 12H20M16 8l4 4-4 4',
   bike: 'M2 17a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M15 17a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M5.5 17l3.5-8h6l3.5 8M9 9l3.2 8H5.5M15 9l-1.2-3.2H11.5',
   swim: 'M2 18.5c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M4.5 13.5l5.5-4 3.5 3 3.5-2.5M16 6.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0',
 };
@@ -293,9 +287,11 @@ function sessionPlates(s, tapped = null) {
 const routes = {};
 function route() {
   const [path, ...args] = (location.hash.slice(2) || '').split('/');
-  const fn = routes[path] || routes[''];
+  // On Cloudflare nothing but the login and its Privacy page opens until someone has signed in on this phone.
+  const fn = locked() ? (path === 'privacy' ? routes.privacy : routes.login) : routes[path] || routes[''];
   if (path !== 'run') { ui.runEdit = null; }
   if (path !== 'races') ui.raceEdit = null;
+  if (path !== 'people') ui.people = null;
   if (path !== 'program') { ui.progForm = null; ui.progMachines = false; ui.progDay = null; }
   if (path !== 'session' || args[0] !== ui.justFinished) ui.justFinished = null; // the "You nailed it" line shows once, right after Finish
   ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; ui.homeDay = null; ui.wkSel = null; ui.mview = null;
@@ -377,6 +373,119 @@ function nav(tab) {
   const items = [['', 'Home', 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z'], ['history', 'History', 'M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z'], ['progress', 'Progress', 'M4 19V9m6 10V5m6 14v-7m4 7H2'], ['more', 'More', 'M5 12h.01M12 12h.01M19 12h.01']];
   return `<nav class="tabbar">${items.map(([h, l, d]) => `<a href="#/${h}" class="${tab === h ? 'on' : ''}">${h === 'more' && backupDue() ? '<i class="dot" aria-label="Backup due"></i>' : ''}<svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${l}</span></a>`).join('')}</nav>`;
 }
+
+// ---------- LOGIN (Cloudflare only) ----------
+// acct: who signed in on this phone. acct.out: signed out here, so the app is closed until the same person signs in again.
+// A login that ended by itself only sets acctEnded: the app stays open with all its data, and More offers "Sign in again".
+let acct = CLOUD ? getAccount() : null, acctEnded = false, loginNote = '', lastCheck = 0;
+const locked = () => CLOUD && (!acct || acct.out);
+const LOGIN_NOTES = {
+  'not-invited': 'This Google account is not on the list yet. Ask the person who sent you the link to add your email.',
+  other: 'This phone holds the training of another account. Sign in with the account you used here before.',
+  cancelled: 'Sign-in was cancelled.',
+  failed: 'Sign-in did not work. Please try again.',
+  setup: 'Sign-in is not ready yet. Please try again later.',
+};
+const TAGLINE = ['Every set.', 'Every kilometer.'];
+const GOOGLE_G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+const loginLogo = () => {
+  const plate = (x, y, w, h, r, k, from) => `<rect class="pl" style="--k:${k};--x:${from}px" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`;
+  return `<svg class="lo" viewBox="0 0 352 262" aria-hidden="true"><g fill="var(--accent)"><rect class="rd" x="30" y="61" width="292" height="32" rx="16"/>${plate(40, 4, 37, 146, 14, 2, -130)}${plate(275, 4, 37, 146, 14, 2, 130)}${plate(4, 31, 28, 92, 12, 4, -130)}${plate(320, 31, 28, 92, 12, 4, 130)}</g><path class="zz" d="M14 230 L114 203 L204 247 L338 208" fill="none" stroke="var(--run)" stroke-width="24" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+};
+routes.login = function login() {
+  return `<div class="login">
+    <div class="mid">${loginLogo()}<h1>${rise('Lift Run Journey', '', .95)}</h1>
+      <p class="tag" aria-label="${TAGLINE.join(' ')}"><span aria-hidden="true">${[...TAGLINE, TAGLINE.join(' ')].map(t => `<b>${t}</b>`).join('')}</span></p></div>
+    <div class="bot">${loginNote ? `<p class="note" role="alert">${LOGIN_NOTES[loginNote] || LOGIN_NOTES.failed}</p>` : ''}
+      <button class="google" data-act="signIn">${GOOGLE_G}<span>Continue with Google</span></button>
+      <p class="ft">Invite only · <a href="#/privacy">Privacy</a></p></div></div>`;
+};
+routes.login.solo = () => true;
+// The tagline rolls once: first sentence, second sentence, then both, and stays there.
+routes.login.after = () => {
+  const el = document.querySelector('.login .tag > span');
+  const to = i => { el.style.transform = `translateY(-${i * 1.5}em)`; };
+  if (!FR || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.style.transition = 'none'; to(TAGLINE.length); return; }
+  TAGLINE.forEach((_, i) => setTimeout(() => to(i + 1), 2700 + i * 1250));
+};
+routes.privacy = function privacy() {
+  const part = (h, t) => `<h2>${h}</h2><p>${t}</p>`;
+  return `<div class="privacy">${headSub('Privacy', locked() ? '#/' : '#/more', 'Your training is yours.')}
+  ${part('What is saved', 'Your workouts, runs, body weight and photos stay on your phone. To let you in, the app keeps your email address and the number Google uses for your account. Nothing else from Google.')}
+  ${part('What we never do', 'No ads. No tracking. No selling. Your training is never public.')}
+  ${part('Who looks after it', 'A small, invite-only app run by one person. The list of people who can sign in is stored with Cloudflare.')}
+  ${part('Take it or delete it', 'Save a copy of your training any time, in More. To delete your sign-in, ask the person who invited you.')}</div>`;
+};
+routes.privacy.solo = () => true;
+
+// Someone signed in. A phone that already holds another person's training refuses, so two people never mix.
+async function welcome(me) {
+  const filled = ['sessions', 'runs', 'activities', 'races', 'bodyweight', 'photos'].some(k => S[k].length) || S.meta.program;
+  if (acct && !samePerson(acct, me) && filled) {
+    await signOut();
+    loginNote = 'other'; acctEnded = true;
+    return false;
+  }
+  acct = { id: me.id, email: me.email, owner: me.owner };
+  setAccount(acct);
+  acctEnded = false; loginNote = '';
+  return true;
+}
+// Asks the server who is signed in. Without internet nothing changes. Never touches a page where something is being typed.
+async function refreshLogin() {
+  lastCheck = Date.now();
+  const was = locked(), r = await checkLogin();
+  if (r.state === 'in') await welcome(r);
+  else if (r.state === 'out') acctEnded = true;
+  if (was !== locked()) route();
+  else if (current && (current.fn === routes.login || current.fn === routes.more) && !dlg) rerender();
+  sayNote();
+}
+// On an open app the answer of a failed sign-in is a dialog; on the login page it stands above the button.
+function sayNote() { if (loginNote && !locked()) { tell(LOGIN_NOTES[loginNote], 'Not signed in'); loginNote = ''; } }
+// Before the first page is drawn: read what the Google page answered, and wait for the server only if nobody has signed in here.
+async function startLogin() {
+  const back = location.hash.match(/^#\/login\/([a-z-]+)$/);
+  if (back) { loginNote = Object.hasOwn(LOGIN_NOTES, back[1]) ? back[1] : 'failed'; history.replaceState(history.state, '', '#/'); }
+  if (locked() && !back) { lastCheck = Date.now(); const r = await checkLogin(); if (r.state === 'in') await welcome(r); }
+}
+// iPhone may finish the login in a window on top of the app: look again when the app comes back to the front.
+if (CLOUD) document.addEventListener('visibilitychange', () => { if (!document.hidden && current && (locked() || Date.now() - lastCheck > 3600000)) refreshLogin(); });
+
+if (CLOUD) window.addEventListener('pageshow', ev => { if (ev.persisted && current) refreshLogin(); });
+
+const PEOPLE_ERRORS = { email: 'That does not look like an email address.', full: 'The list is full (50 people).', owner: 'You cannot remove yourself.', offline: 'No internet. Try again when you\'re online.', 'signed out': 'Your login has ended. Sign in again in More.', 'only the owner': 'Only the owner can do this.' };
+const peopleError = e => (Object.hasOwn(PEOPLE_ERRORS, e) && PEOPLE_ERRORS[e]) || 'That did not work. Please try again.';
+routes.people = function peoplePage() {
+  if (!acct?.owner) return headSub('People', '#/more', 'Only the owner can open this page.');
+  const p = ui.people;
+  const status = x => (x.owner ? 'You' : x.joined ? 'Has signed in' : 'Not signed in yet');
+  return `${headSub('People', '#/more', 'Only people on this list can sign in.')}
+  <section class="card form"><label for="inviteEmail">Email of their Google account</label><input id="inviteEmail" type="email" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@gmail.com">
+  <div class="actions"><button class="btn primary" data-act="invite">Add</button><button class="btn" data-act="sendLink">Send the link</button></div>
+  <p class="small muted">Adding someone sends no email. Send them the link yourself.</p></section>
+  ${p?.error ? `<p class="muted">${peopleError(p.error)}</p>` : !p ? '<p class="muted">Loading…</p>' : `<div class="list">${p.people.map(x => `<div class="row"><div><b class="mail">${esc(x.email).replace('@', '<wbr>@')}</b><span class="small">${status(x)}</span></div>${x.owner ? '' : `<button class="icon bare" data-act="uninvite" data-email="${esc(x.email)}" aria-label="Remove ${esc(x.email)}">${XX}</button>`}</div>`).join('')}</div>`}`;
+};
+routes.people.tab = 'more';
+routes.people.after = async () => {
+  if (!acct?.owner || ui.people) return;
+  ui.people = await people();
+  redrawPeople();
+};
+// Redraws the list without losing an address that is being typed.
+function redrawPeople() {
+  if (current?.fn !== routes.people) return;
+  const typed = document.getElementById('inviteEmail')?.value || '';
+  rerender();
+  const el = document.getElementById('inviteEmail'); if (el) el.value = typed;
+}
+const accountHtml = row => (!CLOUD ? '' : `<h2>Account</h2>
+  <div class="list">
+    <div class="row ico2"><span class="ic grey">${icon('user', 21, 1.8)}</span><span class="t">${acctEnded ? 'Login ended' : 'Signed in'}</span><span class="v">${esc(acct.email)}</span></div>
+    ${acct.owner ? row('users', 'grey', 'People', 'Who can sign in', 'href="#/people"') : ''}
+    ${row('shield', 'grey', 'Privacy', '', 'href="#/privacy"')}
+    ${acctEnded ? row('out', '', 'Sign in again', '', 'data-act="signIn"', 'button') : row('out', 'grey', 'Sign out', '', 'data-act="signOut"', 'button')}
+  </div>`);
 
 // ---------- HOME ----------
 const dayCardio = iso => [...S.runs, ...S.activities].filter(x => x.date.slice(0, 10) === iso).reduce((a, x) => a + (x.durSec || 0) / 60, 0);
@@ -1358,6 +1467,7 @@ routes.more = function more() {
     ${row('import', 'grey', 'Import from Hevy', 'CSV', 'href="#/import"')}
     <label class="row ico2 file"><span class="ic grey">${icon('restore', 21, 1.8)}</span><span class="t">Restore backup</span><span class="v">Replaces all data</span>${CHEV}<input type="file" accept=".json,.txt,application/json,text/plain" id="restoreFile" aria-label="Restore backup"></label>
   </div>
+  ${accountHtml(row)}
   <div class="vline"><span>Lift Run Journey ${APP_VERSION}</span><button class="link" data-act="checkUpdate">Check for updates</button></div>`;
 };
 routes.more.tab = 'more';
@@ -1999,13 +2109,41 @@ const actions = {
     const reg = swReg || (navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null);
     if (!reg) { toast('Updates are not available here.'); return; }
     toast('Checking…');
-    if (await signedOut()) {
-      if (await ask('Your login has ended. The app keeps working and your data stays on this phone. Sign in to get updates.', { title: 'Sign in to update', ok: 'Sign in' })) location.href = 'api/login';
-      return;
-    }
     try { await reg.update(); } catch (e) { toast('No internet. Try again when you\'re online.'); return; }
     if (reg.installing || reg.waiting) { toast('Updating…'); return; }
     toast(`You're on the latest version (${APP_VERSION})`);
+  },
+  signIn: el => {
+    if (!navigator.onLine) { toast('No internet. Try again when you\'re online.'); return; }
+    el.disabled = true; loginNote = '';
+    location.href = 'api/login';
+  },
+  signOut: async () => {
+    if (!(await ask('Your training stays on this phone. Sign in with the same account to open it again.', { title: 'Sign out?', ok: 'Sign out' }))) return;
+    if (!(await signOut())) { toast('No internet. Try again when you\'re online.'); return; }
+    acct = { ...acct, out: true }; setAccount(acct); ui.people = null; loginNote = '';
+    goTab('#/');
+  },
+  invite: async () => {
+    const el = document.getElementById('inviteEmail'), email = el.value.trim();
+    if (!email) { el.focus(); return; }
+    const r = await people('POST', email);
+    if (r.error) { toast(peopleError(r.error)); return; }
+    el.value = ''; ui.people = r; redrawPeople(); toast('Added. Now send them the link.');
+  },
+  uninvite: async el => {
+    const { email } = el.dataset;
+    if (!(await ask(`${email} is signed out on every phone and cannot sign in again. Training on their phone stays there.`, { title: 'Remove this person?', ok: 'Remove', danger: true }))) return;
+    const r = await people('DELETE', email);
+    if (r.error) { toast(peopleError(r.error)); return; }
+    ui.people = r; redrawPeople(); toast('Removed');
+  },
+  sendLink: async () => {
+    const url = `${location.origin}/`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Lift Run Journey', text: 'Your invitation to Lift Run Journey. Sign in with your Google account.', url });
+      else { await navigator.clipboard.writeText(url); toast('Link copied'); }
+    } catch (e) { if (e?.name !== 'AbortError') tell(url, 'Send this link'); }
   },
   // One tap → Android share sheet (Gmail, Drive, WhatsApp…). Falls back to saving the file if sharing is not available.
   shareBackup: async () => {
@@ -2212,6 +2350,7 @@ document.addEventListener('focusout', ev => {
   try {
     await load();
     requestPersistence();
+    if (CLOUD) await startLogin();
     // Make Home the bottom of the history stack, so Back always ends on Home and then leaves the app.
     if (!history.state || history.state.d == null) {
       const start = location.hash && location.hash !== '#' ? location.hash : '#/';
@@ -2219,6 +2358,7 @@ document.addEventListener('focusout', ev => {
       if (start !== '#/') history.pushState({ d: 1 }, '', start);
     }
     route();
+    if (CLOUD && !locked()) { sayNote(); refreshLogin(); }
   } catch (e) {
     $app().innerHTML = `<main><p>Could not open storage: ${esc(e.message)}</p></main>`;
   }

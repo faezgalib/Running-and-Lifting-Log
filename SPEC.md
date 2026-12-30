@@ -15,7 +15,7 @@ Personal lifting + running + mobility log. Offline-first, single user, no accoun
 | Sleep last night | ≤4, 5, 6, 7, 8+ h |
 
 Work hours are not asked: Offshore always means a 12 h shift before training, Home/Gym means no work.
-Offshore: sleep can still be recorded, but it is not used for targets (training on the rig always follows a shift, sleep comes after). Offshore targets follow previous offshore sessions and RIR.
+Offshore: sleep can still be recorded, but it is not used for targets (training on the rig always follows a shift, sleep comes after). Offshore targets follow previous offshore sessions and RIR. The screen says nothing about this (v5.4: the note under the sleep question is gone).
 Performance is compared against sessions in the same location first.
 
 ## Exercises

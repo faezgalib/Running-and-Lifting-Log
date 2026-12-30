@@ -654,7 +654,7 @@ routes.plan = function plan() {
   <header class="top sub"><button class="back" data-act="back" data-h="#/" aria-label="Back">${BACK}</button>${planProgramHtml()}</header>
   <section class="checkin">
     <div><p class="lbl">Where are you training?</p>${even('location', LOCS.map(l => [l, l]), draft.location)}</div>
-    <div><p class="lbl">Sleep last night, hours</p>${even('sleep', SLEEP, draft.sleep)}${draft.location === 'Offshore' ? '<p class="hint">Offshore, sleep is recorded but targets follow your previous offshore sessions.</p>' : ''}</div>
+    <div><p class="lbl">Sleep last night, hours</p>${even('sleep', SLEEP, draft.sleep)}</div>
   </section>
   <h2>Exercises ${draft.exIds.length ? `<button class="link" data-act="tg" data-k="planEdit">${edit ? 'Done' : 'Edit'}</button>` : ''}</h2>
   ${list || '<p class="muted">Add what you plan to do today, in order.</p>'}

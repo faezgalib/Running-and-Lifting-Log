@@ -736,7 +736,7 @@ async function browserTests() {
     section('Plan and log a session');
     await tab('Home'); await p.click('button[data-act=newPlan]');
     await p.click('button.chip:has-text("Offshore")');
-    check('offshore note about sleep', await p.locator('text=sleep is recorded').count() === 1);
+    check('Offshore: no extra note under the sleep question', await p.locator('main .hint', { hasText: /sleep/i }).count() === 0 && await p.locator('text=Sleep last night').count() === 1);
     await p.click('button[data-act=openPicker]');
     const heads = await p.locator('.sheetbody h3').allInnerTexts();
     check('picker shows Recent then A–Z', /RECENT/i.test(heads[0] || '') && heads.some(h => /A–Z/.test(h)), heads.join('|'));

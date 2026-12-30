@@ -464,7 +464,7 @@ function startServer() {
 }
 
 // Chrome itself logs api/me answering 401 (not signed in) or having no internet. Both are expected; nothing else is let through.
-const loginAnswer = m => m.location().url.endsWith('/api/me') && /status of 401|ERR_INTERNET_DISCONNECTED/.test(m.text());
+const loginAnswer = m => /\/api\/(me|sync)/.test(m.location().url) && /status of 4(01|09)|ERR_INTERNET_DISCONNECTED/.test(m.text());
 
 // ---------- the login server, with a real database and a fake Google ----------
 const OWNER = 'the.owner@gmail.com', ORIGIN = 'https://app.test';
@@ -474,7 +474,7 @@ function fakeD1() {
     bind: (...a) => prep(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: db.prepare(sql).all(...args) }),
-    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+    run: async () => { const s = db.prepare(sql); return s.columns().length ? { results: s.all(...args), meta: { changes: 0 } } : { results: [], meta: { changes: Number(s.run(...args).changes) } }; },
   });
   return { raw: db, prepare: sql => prep(sql), batch: async list => { db.exec('BEGIN'); try { const out = []; for (const x of list) out.push(await x.run()); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
 }
@@ -492,9 +492,10 @@ async function cloudServer() {
   const { default: worker } = await import(pathToFileURL(path.join(ROOT, 'cloud/worker.js')));
   const env = { DB: fakeD1(), GOOGLE_CLIENT_ID: 'client-1', GOOGLE_CLIENT_SECRET: 'secret-1', OWNER_EMAIL: OWNER };
   return {
-    env, worker, who: null, // who: the account chosen on Google's page in the browser tests
+    env, worker, who: null, slow: 0, // who: the account chosen on Google's page in the browser tests; slow: ms per answer about the training
     answer: async function (req, res) {
       const body = await new Promise(r => { let t = ''; req.on('data', d => { t += d; }); req.on('end', () => r(t)); });
+      if (this.slow && req.url.startsWith('/api/sync')) await new Promise(x => setTimeout(x, this.slow));
       const r = await worker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, ...(body ? { body } : {}) }), env);
       // Instead of opening Google, answer as Google would: straight back with a code.
       const to = r.headers.get('Location');
@@ -575,11 +576,161 @@ async function cloudTests() {
   await owner.signIn(person(0, OWNER)); for (let i = 0; i < 60; i++) await add(owner, `many${i}@example.com`);
   check('at most 50 people', count('invites') === 50);
   check('everything else is not found', (await owner.call('/api/x')).status === 404 && (await owner.call('/api/me', 'POST')).status === 404);
+  await syncServer(srv, owner);
   const bare = { ...srv, env: { DB: srv.env.DB } }, log = console.error; console.error = () => {};
   check('without its keys the server lets nobody in', (await phone(bare).call('/api/login')).headers.get('Location') === '/#/login/setup' && (await phone(bare).call('/api/me')).status === 503);
   const down = { ...srv, env: { ...srv.env, DB: { batch: async () => { throw new Error('down'); } } } }, d = phone(down); d.jar['__Host-lrj'] = 'A'.repeat(43);
   check('database down: a plain error, no details', await d.call('/api/me').then(async r => r.status === 500 && await r.text() === '{"error":"server"}') && await d.signIn(person(0, OWNER)) === '/#/login/failed');
   console.error = log;
+}
+
+// The training in the account: the server must keep people apart and never lose or double a record.
+async function syncServer(srv, owner) {
+  section('Saving to the account: the server');
+  const db = srv.env.DB.raw, rows = (sql, ...a) => db.prepare(sql).all(...a);
+  db.exec('DELETE FROM invites WHERE sub IS NULL');
+  for (const n of [31, 32]) await owner.call('/api/people', 'POST', { email: `person${n}@example.com` });
+  const a = phone(srv), b = phone(srv); await a.signIn(person(31)); await b.signIn(person(32));
+  const idOf = async x => (await (await x.call('/api/me')).json()).id, A = await idOf(a), B = await idOf(b);
+  const run = (id, km, t = 1000, date = '2026-12-05T06:00') => ({ k: 'runs', id, t, d: JSON.stringify({ id, date, distKm: km, durSec: 1800 }) });
+  const send = (who, as, records, h) => who.call(`/api/sync?as=${as}`, 'POST', { records }, h), get = (who, as, after = '0..') => who.call(`/api/sync?as=${as}&after=${after}`);
+  const all = async (who, as) => { const out = []; let after = '0..'; for (;;) { const p = await (await get(who, as, after)).json(); out.push(...p.records); if (!p.more) return out; after = p.next; } };
+  check('a new account is empty', await (await get(a, A)).json().then(x => x.rev === 0 && !x.records.length && !x.more));
+  check('saving works and counts up', (await (await send(a, A, [run('r1', 5), run('r2', 6)])).json()).rev === 1 && (await (await send(a, A, [run('r1', 7)])).json()).rev === 2);
+  check('the same change sent twice is still one record', (await send(a, A, [run('r1', 7)])).status === 200 && (await all(a, A)).length === 2 && JSON.parse((await all(a, A)).find(x => x.id === 'r1').d).distKm === 7);
+  await send(b, B, [run('r1', 99)]);
+  check('A never sees the training of B, also with the same id', (await all(a, A)).every(x => JSON.parse(x.d).distKm !== 99) && (await all(b, B)).length === 1);
+  check('A cannot read, change or delete the training of B by naming B', (await get(a, B)).status === 409 && (await send(a, B, [run('r1', 1)])).status === 409 && (await send(a, B, [{ k: 'runs', id: 'r1', t: 1, d: null }])).status === 409 && JSON.parse((await all(b, B))[0].d).distKm === 99);
+  check('without naming the account nothing is given or saved', (await a.call('/api/sync')).status === 409 && (await a.call('/api/sync', 'POST', { records: [run('x', 1)] })).status === 409);
+  check('a record cannot say whose it is', (await send(a, A, [{ ...run('r3', 3), user_id: B }])).status === 200 && rows('SELECT COUNT(*) AS n FROM records WHERE user_id = ?', B)[0].n === 1);
+  check('the owner of the app has no way to read it through the app', (await get(owner, A)).status === 409 && (await owner.call(`/api/sync?as=${A}&user=${A}&owner=true`)).status === 409);
+  const s = phone(srv);
+  check('strangers get nothing', (await get(s, A)).status === 401 && (await send(s, A, [run('x', 1)])).status === 401);
+  check('a save from another site is refused', (await send(a, A, [run('x', 1)], { Origin: 'https://evil.test' })).status === 403);
+  const bad = [[], [{ ...run('x', 1), k: 'users' }], [{ ...run('x', 1), id: "x'; DROP TABLE records" }], [{ ...run('x', 1), id: 'other' }], [{ ...run('x', 1), d: '{broken' }], [{ ...run('x', 1), t: 'now' }], [{ ...run('x', 1), d: 5 }], Array.from({ length: 501 }, (_, i) => run(`m${i}`, 1))];
+  check('nonsense is refused', (await Promise.all(bad.map(r => send(a, A, r)))).every(r => r.status === 400) && (await a.call(`/api/sync?as=${A}`, 'POST', 'x')).status === 400 && (await get(a, A, "0';--")).status === 400);
+  check('one wrong record in a batch: none of the batch is saved', (await send(a, A, [run('good', 1), { ...run('x', 1), k: 'nope' }])).status === 400 && !(await all(a, A)).some(x => x.id === 'good'));
+  check('too much at once is refused', (await send(a, A, [{ k: 'photos', id: 'p', t: 1, d: JSON.stringify({ id: 'p', data: 'x'.repeat(1950000) }) }])).status === 413);
+  await send(a, A, [{ k: 'runs', id: 'r2', t: 9e15, d: null }]);
+  check('deleted: other phones hear of it, the content is gone', (await all(a, A)).some(x => x.id === 'r2' && x.d === null) && rows("SELECT data, size, day FROM records WHERE user_id = ? AND id = 'r2'", A).every(x => x.data === null && x.size === 0 && x.day === null));
+  check('a phone with a wrong clock cannot save a change from the future', (await all(a, A)).every(x => x.t <= Date.now()));
+  for (let i = 0; i < 3; i++) await send(a, A, Array.from({ length: 400 }, (_, j) => run(`n${i}-${j}`, 1)));
+  const many = await all(a, A);
+  check('much training comes back in pages, each record exactly once', many.length === 1203 && new Set(many.map(x => x.id)).size === 1203);
+  await send(a, A, Array.from({ length: 5 }, (_, i) => ({ k: 'photos', id: `ph${i}`, t: 1, d: JSON.stringify({ id: `ph${i}`, data: 'y'.repeat(300000) }) })));
+  const rev = (await (await get(a, A)).json()).rev, page = await (await get(a, A, `${rev - 1}.~.`)).json();
+  check('photos come one or two at a time', page.more && page.records.length === 1);
+  check('only what is new is sent', (await (await get(a, A, `${rev}.~.`)).json()).records.length === 0);
+  await send(b, B, [{ k: 'sessions', id: 's1', t: 1, d: JSON.stringify({ id: 's1', start: '2026-12-31T20:00', entries: [], secret: 'my note' }) }, run('old', 4, 1, '2026-11-30T06:00')]);
+  const seen = await (await owner.call('/api/people?month=2026-12')).json(), pb = seen.people.find(p => p.email === 'person32@example.com');
+  check('People: last used, sessions and runs of the month; nothing of the content', pb.sessions === 1 && pb.runs === 1 && Math.abs(pb.seen - Date.now()) < 60000 && !/my note|start|distKm/.test(JSON.stringify(seen)) && Object.keys(pb).sort().join() === 'email,joined,owner,runs,seen,sessions');
+  check('usage is only for the owner', (await a.call('/api/people?month=2026-12')).status === 403);
+  await owner.call('/api/people', 'DELETE', { email: 'person32@example.com' });
+  check('removed: the phone is refused at once', (await get(b, B)).status === 401 && (await send(b, B, [run('x', 1)])).status === 401);
+  await srv.worker.scheduled({}, srv.env);
+  check('removed: the training is kept for 30 days, and comes back when invited again', rows('SELECT COUNT(*) AS n FROM records WHERE user_id = ?', B)[0].n === 3);
+  await owner.call('/api/people', 'POST', { email: 'person32@example.com' }); await b.signIn(person(32));
+  check('invited again: the same account with its training', await idOf(b) === B && (await all(b, B)).length === 3 && rows('SELECT removed FROM store WHERE user_id = ?', B)[0].removed === null);
+  await owner.call('/api/people', 'DELETE', { email: 'person32@example.com' });
+  db.prepare('UPDATE store SET removed = ? WHERE user_id = ?').run(Date.now() - 31 * 86400000, B); await srv.worker.scheduled({}, srv.env);
+  check('after 30 days it is deleted for good, and nobody else loses anything', rows('SELECT COUNT(*) AS n FROM records WHERE user_id = ?', B)[0].n === 0 && rows('SELECT COUNT(*) AS n FROM users WHERE id = ?', B)[0].n === 0 && (await all(a, A)).length === 1208);
+}
+
+// Two phones of one person, in a real browser with the real worker.
+async function syncPhones(browser, cloud, URL, errors) {
+  section('Saving to the account: two phones');
+  const raw = cloud.env.DB.raw, live = k => raw.prepare("SELECT COUNT(*) AS n FROM records r JOIN users u ON u.id = r.user_id WHERE u.email = 'two@example.com' AND kind = ? AND data IS NOT NULL").get(k).n;
+  raw.prepare("INSERT INTO invites (key, email, created) VALUES ('two@example.com', 'two@example.com', 1)").run();
+  const me = { sub: 'google-two', email: 'two@example.com' };
+  const open = async name => {
+    const c = await browser.newContext({ viewport: { width: 390, height: 800 }, acceptDownloads: true }), p = await c.newPage(); p.setDefaultTimeout(8000); await c.addInitScript(() => { window.__dlgManual = true; });
+    p.on('pageerror', e => errors.push(`${name}: ${e.message}`)); p.on('console', m => { if (m.type() === 'error' && !loginAnswer(m)) errors.push(`${name}: ${m.text()}`); });
+    return { c, p, in: async () => { cloud.who = me; await p.goto(URL); await p.click('.google'); await p.waitForSelector('.week'); } };
+  };
+  const ok = async p => { await p.click('.dlg [data-ok]'); await p.waitForFunction(() => !document.querySelector('.dlg')); };
+  const sync = p => p.evaluate(() => import('./js/sync.js').then(async m => { do await m.syncNow(); while (m.saved.waiting && navigator.onLine); return m.saved.waiting; }));
+  const store = (p, s) => p.evaluate(n => import('./js/db.js').then(m => m.db.all(n)), s), sorted = l => JSON.stringify([...l].sort((x, y) => (x.id < y.id ? -1 : 1)));
+  const weigh = async (p, kg) => { await p.goto(`${URL}#/body`); await p.fill('#bwKg', kg); await p.click('[data-act=saveBw]'); await p.waitForSelector('.bwv'); };
+  const more = async p => { await p.goto(`${URL}#/more`); await p.waitForSelector('#saved'); return p.locator('#saved .big').innerText(); };
+  const one = await open('phone 1'); await one.in();
+  // A backup of the old app, made here with fake data: the owner's move.
+  const day = d => { const x = new Date(Date.now() - d * 86400000); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const backup = { app: 'lift-run-journey', version: 1, exportedAt: new Date().toISOString(), data: { exercises: await store(one.p, 'exercises'), meta: [{ id: 'migrations', value: ['goblet-single-db', 'multi-press-off'] }], races: [], activities: [], bodyweight: [{ id: 'b1', date: day(3), kg: 70 }], photos: [{ id: 's1', data: px }, ...[2, 3, 4].map(i => ({ id: `s${i}`, data: `data:image/jpeg;base64,${'A'.repeat(300000)}` }))], runs: Array.from({ length: 30 }, (_, i) => ({ id: `r${i}`, date: `${day(i * 3)}T06:00`, type: 'Easy', distKm: 5, durSec: 1800 })) } };
+  backup.data.sessions = Array.from({ length: 220 }, (_, i) => ({ id: `s${i}`, start: `${day(i + 1)}T18:00`, end: `${day(i + 1)}T19:00`, status: 'done', location: 'Home', entries: [{ exId: backup.data.exercises[i % 9].id, order: 0, sets: [{ w: 20, r: 10, rir: 2 }] }] }));
+  await one.p.goto(`${URL}#/more`); await one.p.waitForSelector('#restoreFile', { state: 'attached' });
+  check('Cloudflare: no backup buttons on top of More, "Save a copy" and Restore stay', await one.p.locator('#saved button').count() === 0 && await one.p.locator('.row:has-text("Save a copy")').count() === 1 && await one.p.locator('#restoreFile').count() === 1);
+  await one.p.setInputFiles('#restoreFile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  check('Restore says it replaces what is in the account', /ALL data in your account/.test(await one.p.locator('.dlg').innerText())); await ok(one.p); await one.p.waitForSelector('.toast:has-text("Backup restored")');
+  check('the move: a restored backup goes to the account by itself', await sync(one.p) === 0 && live('sessions') === 220 && live('runs') === 30 && live('photos') === 4 && live('bodyweight') === 1);
+  check('More says so', await more(one.p) === 'Everything is saved');
+  const two = await open('phone 2');
+  cloud.slow = 300;
+  cloud.who = me; await two.p.goto(URL); await two.p.click('.google'); await two.p.waitForSelector('.arrive');
+  check('a new phone: Welcome back, with what is coming', /Welcome back\s+220 sessions · 30 runs$/.test((await two.p.locator('.arrive').innerText()).trim()) && await two.p.locator('.arrive .load').count() === 1 && await two.p.locator('.tabbar').count() === 0);
+  await two.p.waitForSelector('.week'); cloud.slow = 0; await sync(two.p);
+  const same = []; for (const s of ['exercises', 'sessions', 'runs', 'photos', 'bodyweight', 'races', 'activities']) same.push(sorted(await store(one.p, s)) === sorted(await store(two.p, s)));
+  check('and then it holds exactly the same training', same.every(Boolean), same.join());
+  const before = raw.prepare('SELECT MAX(rev) AS r FROM store').get().r; await two.p.reload(); await two.p.waitForSelector('.week'); await sync(two.p); await one.p.reload(); await sync(one.p);
+  check('opening the app again sends nothing', raw.prepare('SELECT MAX(rev) AS r FROM store').get().r === before);
+  await one.c.setOffline(true); await weigh(one.p, '71.5'); await weigh(one.p, '72.5');
+  check('offline: More counts what waits, in amber only after a week', /^\d+ waiting$/.test(await more(one.p)) && await one.p.locator('#saved.due').count() === 0 && await one.p.locator('.tabbar .dot').count() === 0);
+  await one.p.locator('button:has-text("Sign out")').click(); await one.p.waitForSelector('.dlg');
+  check('offline: Sign out waits until everything is saved', /not saved yet/.test(await one.p.locator('.dlg').innerText())); await ok(one.p);
+  await one.p.evaluate(() => { const n = Date.now; Date.now = () => n() + 8 * 86400000; }); await one.p.goto(`${URL}#/history`); await more(one.p);
+  check('stuck for a week: amber, and the dot on More', await one.p.locator('#saved.due').count() === 1 && await one.p.locator('.tabbar .dot').count() === 1);
+  await one.p.reload(); const n0 = live('bodyweight'), mine = await store(one.p, 'bodyweight');
+  await one.c.setOffline(false); for (let i = 0; i < 80 && !raw.prepare("SELECT 1 FROM records WHERE kind = 'bodyweight' AND data LIKE '%72.5%'").get(); i++) await one.p.waitForTimeout(100);
+  check('back online: saved by itself, exactly once', live('bodyweight') === mine.length && live('bodyweight') > n0 - 1 && raw.prepare("SELECT data FROM records WHERE kind = 'bodyweight'").all().filter(r => r.data?.includes('72.5')).length === 1);
+  await two.p.goto(`${URL}#/history`); await sync(two.p);
+  check('the other phone gets it', sorted(await store(two.p, 'bodyweight')) === sorted(await store(one.p, 'bodyweight')));
+  // The same run changed on both, offline: the later change wins on both.
+  const put = (p, id, km) => p.evaluate(([i, k]) => import('./js/db.js').then(async m => { const o = await m.db.get('runs', i); await m.db.put('runs', { ...o, distKm: k }); }), [id, km]);
+  await one.c.setOffline(true); await two.c.setOffline(true); await put(one.p, 'r1', 11); await one.p.waitForTimeout(20); await put(two.p, 'r1', 12); await two.p.evaluate(() => import('./js/db.js').then(m => m.db.del('runs', 'r2')));
+  await two.c.setOffline(false); await sync(two.p); await one.c.setOffline(false); await sync(one.p); await sync(two.p);
+  const r1 = async p => (await store(p, 'runs')).find(r => r.id === 'r1').distKm;
+  check('changed on both phones: the later change wins, also when the other one arrives last', await r1(one.p) === 12 && await r1(two.p) === 12);
+  await one.c.setOffline(true); await two.c.setOffline(true); await put(one.p, 'r5', 21); await one.p.waitForTimeout(20); await put(two.p, 'r5', 22);
+  await one.c.setOffline(false); await sync(one.p); await two.c.setOffline(false); await sync(two.p); await sync(one.p);
+  const r5 = async p => (await store(p, 'runs')).find(r => r.id === 'r5').distKm;
+  check('and also when the later one arrives last', await r5(one.p) === 22 && await r5(two.p) === 22);
+  check('deleted on one phone: gone on the other and in the account', !(await store(one.p, 'runs')).some(r => r.id === 'r2') && live('runs') === 29);
+  // The server gives broken or hostile records: the app stays whole.
+  const uid = raw.prepare("SELECT id FROM users WHERE email = 'two@example.com'").get().id;
+  raw.prepare('UPDATE store SET rev = rev + 1 WHERE user_id = ?').run(uid);
+  const rev = raw.prepare('SELECT rev FROM store WHERE user_id = ?').get(uid).rev, evil = raw.prepare('INSERT INTO records (user_id, kind, id, rev, t, size, data) VALUES (?, ?, ?, ?, 1, 1, ?)');
+  evil.run(uid, 'runs', 'bad1', rev, '{"id":"bad1","date":"<img src=x onerror=alert(1)>","distKm":1}'); evil.run(uid, 'sessions', 'bad2', rev, '{"id":"bad2","start":"2026-12-01T10:00","entries":"x"}'); evil.run(uid, 'photos', 'bad3', rev, '{"id":"bad3","data":"https://evil.test/x.png"}'); evil.run(uid, 'runs', 'bad4', rev, '{nope');
+  await sync(two.p); check('a damaged record from the server is left out', !(await Promise.all(['runs', 'sessions', 'photos'].map(s => store(two.p, s)))).flat().some(x => /^bad/.test(x.id))); raw.exec("DELETE FROM records WHERE id LIKE 'bad%'");
+  // A login of another account in the same browser while the app is open: nothing of this phone may go there.
+  raw.prepare("INSERT INTO invites (key, email, created) VALUES ('three@example.com', 'three@example.com', 1)").run();
+  cloud.who = { sub: 'google-three', email: 'three@example.com' }; const t = await one.c.newPage(); await t.route('**/js/app.js', r => r.abort()); await t.goto(`${URL}api/login`); await t.close();
+  await put(one.p, 'r3', 33); await one.p.evaluate(() => import('./js/sync.js').then(m => m.syncNow())); await one.p.waitForTimeout(400);
+  check('another account signed in on this phone: none of the training goes there', raw.prepare("SELECT COUNT(*) AS n FROM records r JOIN users u ON u.id = r.user_id WHERE u.email = 'three@example.com'").get().n === 0);
+  await two.p.goto('about:blank'); await one.p.goto('about:blank');
+  // Training on the phone and in the account: the person chooses, the other one is downloaded first.
+  const three = await open('phone 3'); await three.p.goto(URL); await three.p.waitForSelector('.login');
+  await three.p.evaluate(() => import('./js/db.js').then(m => m.db.put('runs', { id: 'own', date: '2026-12-20T06:00', type: 'Easy', distKm: 9, durSec: 3000 })));
+  cloud.who = me; await three.p.click('.google'); await three.p.waitForSelector('.pickone');
+  check('both have training: nothing is replaced before the person chooses', live('runs') === 29 && (await store(three.p, 'runs')).length === 1 && /220 sessions · 29 runs/.test(await three.p.locator('main').innerText()));
+  const [dl] = await Promise.all([three.p.waitForEvent('download'), three.p.click('.pickone:has-text("Your account")').then(() => ok(three.p))]);
+  check('and what is replaced is downloaded first', JSON.parse(fs.readFileSync(await dl.path(), 'utf8')).data.runs.some(r => r.id === 'own'));
+  await three.p.waitForSelector('.week'); await sync(three.p);
+  check('then the phone holds the training of the account', (await store(three.p, 'runs')).length === 29 && (await store(three.p, 'sessions')).length === 220 && live('runs') === 29);
+  // An account with only an own exercise, then a phone that already has training.
+  raw.prepare("INSERT INTO invites (key, email, created) VALUES ('four@example.com', 'four@example.com', 1)").run();
+  const f1 = await open('phone 4'), f2 = await open('phone 5'), f3 = await open('phone 6'), my = { sub: 'google-four', email: 'four@example.com' };
+  cloud.who = my; await f1.p.goto(URL); await f1.p.click('.google'); await f1.p.waitForSelector('.week');
+  await f1.p.evaluate(() => import('./js/db.js').then(async m => { const e = (await m.db.all('exercises'))[0]; await m.db.put('exercises', { ...e, id: 'mine', name: 'My own lift' }); })); await sync(f1.p);
+  await f2.p.goto(URL); await f2.p.click('.google'); await f2.p.waitForSelector('.week'); await sync(f2.p);
+  const ex1 = await store(f1.p, 'exercises');
+  check('an account with only an own exercise: a new phone takes it over, nothing is lost', sorted(ex1) === sorted(await store(f2.p, 'exercises')) && ex1.some(e => e.id === 'mine'));
+  await f3.p.goto(URL); await f3.p.waitForSelector('.login'); await f3.p.evaluate(() => import('./js/db.js').then(m => m.db.put('runs', { id: 'own', date: '2026-12-20T06:00', type: 'Easy', distKm: 9, durSec: 3000 })));
+  await f3.p.click('.google'); await f3.p.waitForSelector('.week'); await sync(f3.p); await sync(f1.p); await sync(f1.p);
+  const e3 = await store(f3.p, 'exercises'), dup = e3.map(e => e.name).filter((x, i, l) => l.indexOf(x) !== i);
+  check('a phone with training joins it without a question: both keep everything, no exercise twice', e3.some(e => e.id === 'mine') && !dup.length && sorted(await store(f1.p, 'exercises')) === sorted(e3) && (await store(f1.p, 'runs')).some(r => r.id === 'own'), dup.slice(0, 3).join());
+  for (const x of [f1, f2, f3]) await x.c.close();
+  const wide = await three.p.evaluate(() => document.documentElement.scrollWidth); check('no sideways scroll', wide <= 390);
+  for (const x of [one, two, three]) await x.c.close();
 }
 
 async function loginPages(browser, srv, URL, errors) {
@@ -643,6 +794,7 @@ async function loginPages(browser, srv, URL, errors) {
   const badge = []; for (const h of ['#/people', '#/more', '#/privacy']) { await o.goto(URL + h); await o.waitForTimeout(150); badge.push(await o.evaluate(() => document.documentElement.scrollWidth)); }
   check('login pages: nothing is wider than the screen', badge.every(w => w <= 390), badge.join());
   await lc.close(); await oc.close();
+  await syncPhones(browser, cloud, URL, errors);
   delete srv.cloud;
 }
 
@@ -1234,7 +1386,7 @@ async function browserTests() {
       }));
       await q.goto(URL); await q.waitForSelector('.week');
       const after = await q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const d = r.result; d.transaction('sessions').objectStore('sessions').get('old-s').onsuccess = ev => res({ v: d.version, old: !!ev.target.result, photos: d.objectStoreNames.contains('photos'), acts: d.objectStoreNames.contains('activities') }); }; }));
-      check('old data survives the update; the photos and activities (bike/swim) stores are added', after.v === 3 && after.old && after.photos && after.acts, JSON.stringify(after));
+      check('old data survives the update; the photos and activities (bike/swim) stores are added', after.v === 4 && after.old && after.photos && after.acts, JSON.stringify(after));
       await c.close();
     }
 

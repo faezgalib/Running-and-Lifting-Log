@@ -1,7 +1,7 @@
 # Lift Run Journey
 
-A personal, offline lifting + running + mobility log. Installable on Android, no account, no server, no integrations.
-Your training data stays on your phone. See [SPEC.md](SPEC.md) for how it works.
+A personal, invite-only lifting + running + mobility log. Works offline, no ads, no tracking, no integrations.
+On Cloudflare you sign in and your training is saved to your account. The GitHub Pages address described below is the older version without an account. See [SPEC.md](SPEC.md) for how it works.
 
 ## Install on Android
 1. Open the GitHub Pages URL in Chrome.

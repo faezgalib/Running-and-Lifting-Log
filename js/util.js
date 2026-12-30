@@ -117,12 +117,14 @@ const FITS = {
   activities: a => isWhen(a.date) && (a.sport === 'bike' || a.sport === 'swim') && isNum(a.dist) && isNum(a.durSec),
   meta: () => true,
 };
+// One record, from a backup or from the account.
+export const fits = (part, o) => isObj(o) && isId(o.id) && Object.hasOwn(FITS, part) && FITS[part](o);
 export function checkBackup(file) {
   if (!isObj(file) || file.app !== 'lift-run-journey' || !isObj(file.data)) return 'Not a Lift Run Journey backup.';
-  for (const [part, fits] of Object.entries(FITS)) {
+  for (const part of Object.keys(FITS)) {
     const list = file.data[part];
     if (list == null) continue;
-    if (!Array.isArray(list) || !list.every(o => isObj(o) && isId(o.id) && fits(o))) return `This backup is damaged (${part}). Nothing on this phone was changed.`;
+    if (!Array.isArray(list) || !list.every(o => fits(part, o))) return `This backup is damaged (${part}). Nothing on this phone was changed.`;
   }
   return null;
 }

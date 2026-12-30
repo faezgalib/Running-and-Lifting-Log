@@ -9,5 +9,7 @@
   "preview_urls": false,
   "build": { "command": "node cloud/build.mjs" },
   "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  // Once a day: delete the training of people removed more than 30 days ago.
+  "triggers": { "crons": ["17 20 * * *"] },
   "d1_databases": [{ "binding": "DB", "database_name": "lift-run-journey" }]
 }

@@ -30,6 +30,9 @@ Never put them in the repo, a chat or an email. Until all three are there, the l
 - On Android and iPhone: add the app to the home screen, sign in **from there**, close it, open it in airplane mode.
 - Only then remove the old Cloudflare Access lock (Worker → **Security**), if it was on. From then on anyone can load the app's empty files, as on GitHub; everything about people is behind `api/`.
 
+## If something went wrong with the data
+Every phone holds a full copy. The database itself can be put back to any minute of the last 7 days: D1 → `lift-run-journey` → **Time Travel**.
+
 ## Who controls the app
 Whoever holds the GitHub account or the Cloudflare account controls the app; whoever holds the owner's Google account decides who may sign in. Check these now and then:
 - Two-step login on both accounts and on the owner's Google account; recovery codes kept somewhere other than the phone.
@@ -40,6 +43,6 @@ Whoever holds the GitHub account or the Cloudflare account controls the app; who
 
 ## Invite or remove someone
 In the app: **More → People**. Adding someone sends no email; send them the link yourself.
-Removing someone ends their login on every phone at once and deletes their address. The app already on their phone keeps working with their own data.
+Removing someone ends their login on every phone at once and deletes their address. Their training in the account is deleted after 30 days; invite them again before that and it is still there. The app already on their phone keeps working with their own data.
 
 If the owner is ever locked out (for example a new Google account with the same address): D1 → `lift-run-journey` → console → `UPDATE invites SET sub = NULL`, then sign in again.

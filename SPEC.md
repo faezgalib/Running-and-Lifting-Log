@@ -1,10 +1,10 @@
 # Lift Run Journey — Specification
 
-Personal lifting + running + mobility log. Offline-first, single user, no accounts, no integrations.
+Personal lifting + running + mobility log. Offline-first, invite-only, no integrations.
 
 ## Principles
-- Works fully offline (installable PWA on Android). Data lives only on the phone (IndexedDB).
-- No Strava/Hevy sync. Backup = manual export file, until automatic saving is built (see Cloudflare). On Cloudflare the app has a login for invited people; training data still stays on the phone.
+- Works fully offline (installable PWA on Android). The phone always holds the full copy (IndexedDB); on Cloudflare it is also saved to the person's account.
+- No Strava/Hevy sync. On Cloudflare training is saved to the account by itself (v5.5, see Cloudflare). On the old GitHub Pages address backup is a manual export file.
 - English UI, dark theme, simple. No exercise "how to", no rest timer.
 - Code is public; training data is never committed to the repo.
 
@@ -204,7 +204,7 @@ Tested on iPhone 13 (iOS 26.5): install to home screen, restore, typing kg/reps 
 - **Share backup**: one tap opens the Android share sheet (Gmail, Drive, WhatsApp) so the file leaves the phone. The shared file ends in `.txt` (Android only shares certain file types; the content is the same JSON). Falls back to saving in Downloads where sharing is not available. Restore accepts `.json` and `.txt`. **Save to phone** keeps the plain download.
 - **Restore** first shows what is in the file (date, sessions, runs, bike/swim when there are any, body weight, photos) next to what is on the phone, in a styled dialog, then asks before replacing everything ("Replace all data").
 - Export for Excel: CSV (two files: sets, runs; a third, bike/swim, when there are any).
-- Backup reminder: a small dot on the **More** tab after 7 days without a backup. No warning text on the home screen.
+- Backup reminder (GitHub Pages): a small dot on the **More** tab after 7 days without a backup. No warning text on the home screen.
 - Import: JSON backup (restore), Hevy CSV.
 
 ### Hevy CSV import
@@ -250,15 +250,15 @@ Keep it to these; no new colours for other features.
 - Service worker is cache-first: opening the app uses no data except the browser's ~1 KB check of `sw.js`.
 - The full app (~180 KB with the font) downloads again only when `VERSION` in `sw.js` changes.
 - A new version reloads the app automatically, except while a session or run is being logged.
-- The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", or "No internet").
+- The browser checks for a new version when the app is opened from scratch. To check any time: **More → Check for updates** ("Updating…", "You're on the latest version", "No internet", or "Could not check for updates").
 - Pull-to-refresh is disabled, so pulling the screen down never reloads the app like a web page.
 - Text on screen cannot be selected (fields you type in can), so tapping or pressing text never opens Chrome's Touch to Search or the iPhone copy menu.
 - Every release: bump `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` (shown at the bottom of More).
 
-## Cloudflare (login live since v5.3, being tested)
-Goal: like any normal app. Sign in, and it opens; later, everything is saved to the account without manual backups. Google sign-in; the owner of the Cloudflare account can technically read stored data, as with Hevy. (Dropped: Cloudflare Access, which asks for a card or ends every login after 7 days; invitation codes; a separate backup password.)
-1. **Login only (v5.3)**: no training data is sent. Must work from the home screen on Android and iPhone before step 2. GitHub Pages stays as it was, without a login, as the way back.
-2. **Automatic saving (v5.5)**: every record goes to the account by itself; a new phone gets everything back. Two weeks with trial data first.
+## Cloudflare (the address of the app)
+Goal: like any normal app. Sign in, and it opens; everything is saved to the account without manual backups. Google sign-in; the owner of the Cloudflare account can technically read stored data, as with Hevy. (Dropped: Cloudflare Access, which asks for a card or ends every login after 7 days; invitation codes; a separate backup password.)
+1. **Login (v5.3)**: done.
+2. **Automatic saving (v5.5)**: every record goes to the account by itself; a new phone gets everything back. The Cloudflare address is the one address of the app. The owner moves once: Share backup in the old app, sign in on the new address, Restore, compare the counts. Only after that is the GitHub Pages address closed; until then it stays as it was, because the owner's training is there.
 3. **Others**: family on the free address; outsiders only after an own domain, "delete my account" and **sign-in with any email address** (a 6-digit code by email, no password, next to Google; sending the code needs the own domain). The same email address = the same account, whichever way they sign in.
 
 **What people see**
@@ -266,9 +266,22 @@ Goal: like any normal app. Sign in, and it opens; later, everything is saved to 
 - Signed in once, the app opens without internet. A login lasts 6 months from its last use. If it ends, or the person is removed, the app stays open with all its data and More shows "Login ended" with "Sign in again".
 - More → Account: who is signed in, Privacy, Sign out. **People only for the owner**: add, remove, send the link. No email is sent by the app.
 - One phone, one person: a phone with training on it refuses another account.
-- Privacy page: short and calm. It must stay true to what is built; update it with v5.5.
+- **Saving**: More shows "Everything is saved", or "3 waiting" without internet. Only a state, no explanations. Amber and a dot on More only when something could not be saved for 7 days (this replaces the backup reminder on Cloudflare). "Save a copy" (the same backup file) and Restore stay under Data. Restore replaces the training in the account.
+- **New phone**: "Welcome back", the number of sessions and runs, a bar. If the phone and the account both have training, the person chooses which one to keep; the other is downloaded first.
+- **People** also shows the owner when each person last used the app and their sessions and runs this month. Never what is in them. Removing a person deletes their training after 30 days; invited again before that, it is still there.
+- Sign out waits until everything is saved.
+- **Keep words off the screen**: show the state, do not explain how the app works (owner, v5.5).
+- Privacy page: short and calm. It must stay true to what is built. It says that the owner sees usage and is technically able to open the data, and that everything is gone within 40 days (30 days, plus the 7-day history of the database).
 
-**How it is built**: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/` and marks `<html data-cloud>`, which switches the login on), `cloud/worker.js` (`api/login`, `api/callback`, `api/me`, `api/logout`, `api/people`), `js/cloud.js` (the app's side), a D1 database (`invites`, `users`, `devices`). The service worker never answers `api/` or `/cdn-cgi/` (Cloudflare's own pages). Set-up steps: `cloud/README.md`.
+**How it is built**: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/` and marks `<html data-cloud>`, which switches the login on), `cloud/worker.js` (`api/login`, `api/callback`, `api/me`, `api/logout`, `api/people`, `api/sync`; once a day it deletes the training of people removed more than 30 days ago), `js/cloud.js` (the app's side), a D1 database (`invites`, `users`, `devices`, `store`, `records`). The service worker never answers `api/` or `/cdn-cgi/` (Cloudflare's own pages). Set-up steps: `cloud/README.md`.
+
+**How saving works** (`js/db.js`, `js/sync.js`, `api/sync`; tables `store` and `records`)
+- The phone keeps the full copy and never waits for the internet. Every change leaves a note in `outbox` in the same transaction, so nothing is forgotten. Notes are sent about 3 seconds after a change, on opening, when the app leaves the screen and when the internet returns.
+- First read what is new, then send. The later change of the same record wins. A deleted record stays as an empty row, so other phones hear of it. A save is all or nothing; sending it twice changes nothing.
+- Not sent: the unfinished plan (`draft`) and `lastBackup`.
+- The account always comes from the login key. The phone also names the account it belongs to; if they differ, the server refuses both reading and saving.
+- What comes in is checked like a backup (`fits`); a damaged record is left out.
+- Limits: 1.9 MB per save, 40,000 records and 60 MB per person.
 
 **Rules of the login**
 - Google by page redirect only (state, nonce, PKCE); never a Google script. Only the email address is asked for.
@@ -279,7 +292,7 @@ Goal: like any normal app. Sign in, and it opens; later, everything is saved to 
 - Known gap: on iPhone, a login from the home screen may finish in another window. The app looks again when it returns to the front; if that is not enough, v5.3.x adds a confirm-the-number step.
 
 ## Security
-- Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts. The only requests the app makes itself are to `api/` on its own address, and only on Cloudflare: who is signed in, sign out, and the owner's People list. On GitHub Pages it makes none.
+- Content-Security-Policy in `index.html`: the app loads only its own files and cannot connect to other hosts. The only requests the app makes itself are to `api/` on its own address, and only on Cloudflare: who is signed in, sign out, the person's own training, and the owner's People list. On GitHub Pages it makes none.
 - `main` is protected by the `protect-main` ruleset (no deletion, no force push, pull request required).
 - A backup is checked before it is offered (`checkBackup`): ids, dates, numbers and photos must be what they claim to be. A file that fails is refused and nothing changes. Restore replaces everything in one step; if any part fails, all old data stays (v5.2; before, a damaged file could erase data).
 - Everything that comes from stored data goes through `esc()` before it is drawn, ids and numbers too. The tests put HTML in every field and open every page.

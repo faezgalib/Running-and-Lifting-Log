@@ -47,20 +47,21 @@ export function lineChart(series, { yLabel = '', yFmt = v => String(Math.round(v
 }
 
 /** This period against the one before, both added up day by day. The gap at the end is the difference. */
+// prev = null: no period before to compare with, so only this period is drawn.
 export function compareChart(cur, prev, { color, fmt, tips, from, to, height = 216, hint = '' }) {
-  const n = cur.length, h = height, R = 52, max = Math.max(cur.at(-1), prev.at(-1), 1) * 1.04;
+  const n = cur.length, h = height, R = 52, max = Math.max(cur.at(-1), prev ? prev.at(-1) : 0, 1) * 1.04;
   const X = i => i / (n - 1) * (W - R), Y = v => h - P.b - v / max * (h - P.t - P.b);
   const path = a => a.map((v, i) => `${i ? 'L' : 'M'}${f(X(i))} ${f(Y(v))}`).join('');
-  const gap = path(cur) + [...prev].map((v, i) => [v, i]).reverse().map(([v, i]) => `L${f(X(i))} ${f(Y(v))}`).join('') + 'Z';
-  let yc = Y(cur.at(-1)), yp = Y(prev.at(-1)), tc = yc, tp = yp;
-  if (Math.abs(tc - tp) < 20) { const m = (tc + tp) / 2, up = tc <= tp ? -1 : 1; tc = m + up * 10; tp = m - up * 10; }
+  const gap = path(cur) + (prev || cur.map(() => 0)).map((v, i) => [v, i]).reverse().map(([v, i]) => `L${f(X(i))} ${f(Y(v))}`).join('') + 'Z';
+  let yc = Y(cur.at(-1)), yp = prev ? Y(prev.at(-1)) : 0, tc = yc, tp = yp;
+  if (prev && Math.abs(tc - tp) < 20) { const m = (tc + tp) / 2, up = tc <= tp ? -1 : 1; tc = m + up * 10; tp = m - up * 10; }
   const g = `<line class="grid" x1="0" x2="${W - R}" y1="${h - P.b}" y2="${h - P.b}"/><path class="late" d="${gap}" fill="${color}" fill-opacity=".13"/>
-    <path d="${path(prev)}" fill="none" stroke="#5a666d" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><path class="ln" pathLength="1" d="${path(cur)}" fill="none" stroke="${color}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
-    <line class="guide" y1="${P.t}" y2="${h - P.b}" x1="0" x2="0"/><circle cx="${W - R}" cy="${f(yp)}" r="4" fill="#5a666d"/><circle class="late" cx="${W - R}" cy="${f(yc)}" r="6" fill="${color}" stroke="var(--bg)" stroke-width="3"/>
-    <text class="end late" x="${W - R + 11}" y="${f(tc + 5)}" fill="${color}">${esc(fmt(cur.at(-1)))}</text><text class="end" x="${W - R + 11}" y="${f(tp + 5)}" fill="var(--muted)">${esc(fmt(prev.at(-1)))}</text>
+    ${prev ? `<path d="${path(prev)}" fill="none" stroke="#5a666d" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : ''}<path class="ln" pathLength="1" d="${path(cur)}" fill="none" stroke="${color}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <line class="guide" y1="${P.t}" y2="${h - P.b}" x1="0" x2="0"/>${prev ? `<circle cx="${W - R}" cy="${f(yp)}" r="4" fill="#5a666d"/>` : ''}<circle class="late" cx="${W - R}" cy="${f(yc)}" r="6" fill="${color}" stroke="var(--bg)" stroke-width="3"/>
+    <text class="end late" x="${W - R + 11}" y="${f(tc + 5)}" fill="${color}">${esc(fmt(cur.at(-1)))}</text>${prev ? `<text class="end" x="${W - R + 11}" y="${f(tp + 5)}" fill="var(--muted)">${esc(fmt(prev.at(-1)))}</text>` : ''}
     <text class="ax" x="0" y="${h - 4}">${esc(from)}</text><text class="ax" x="${W - R}" y="${h - 4}" text-anchor="end">${esc(to)}</text>
     ${tips.map((t, i) => `<circle cx="${f(X(i))}" cy="${f(Y(cur[i]))}" r="0" fill="${color}" data-tip="${esc(t)}"/>`).join('')}`;
-  return `<div class="chartbox"><p class="read" data-rest="${esc(hint)}">${hint}</p><svg class="chart scrub" viewBox="0 0 ${W} ${h}" role="img" aria-label="This period against the one before">${g}</svg></div>`;
+  return `<div class="chartbox"><p class="read" data-rest="${esc(hint)}">${hint}</p><svg class="chart scrub" viewBox="0 0 ${W} ${h}" role="img" aria-label="${prev ? 'This period against the one before' : 'This period, day by day'}">${g}</svg></div>`;
 }
 
 let held = null;

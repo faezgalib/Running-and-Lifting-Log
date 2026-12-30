@@ -1,7 +1,7 @@
 // Offline cache. Bump VERSION whenever app files change so phones pick up the update.
 // Cache-first: the app opens from the phone and uses no data. The browser only re-checks this
 // small file (~1 KB); the full app (~180 KB with the font) is downloaded again only when VERSION changes.
-const VERSION = 'lrj-5.3';
+const VERSION = 'lrj-5.4';
 // './' is index.html. Cloudflare redirects /index.html to '/', and a redirected page cannot be opened from the cache.
 const FILES = [
   './', 'manifest.webmanifest', 'css/app.css',
@@ -26,6 +26,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith(new URL('api/', self.registration.scope).pathname)) return; // login: always the network
+  if (url.pathname.startsWith('/cdn-cgi/')) return; // Cloudflare's own pages, such as the answer of its login check
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(hit => {
       if (hit) return hit;

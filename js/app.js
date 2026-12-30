@@ -9,7 +9,7 @@ import { convertHevy } from './hevy.js';
 import { lineChart, compareChart, chartTap } from './charts.js';
 import { muscleVolume, muscleFigure, shadeLegend, musclesOf, MUSCLE_NAMES } from './muscles.js';
 import { searchExercises } from './search.js';
-import { overview, cumulative, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
+import { overview, cumulative, compareFrom, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
 import {
   generate as genProgram, PRIORITIES, EQUIPMENT, MACHINES, SPLIT_OPTIONS, defaultSplit, SLOTS_BY_SETS, NAME as MUSCLE_LABEL,
   programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock, MULTI_PRESS,
@@ -21,7 +21,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v5.3';
+const APP_VERSION = 'v5.4';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -644,7 +644,7 @@ routes.plan = function plan() {
     const why = ui.openWhy['p' + id], t = targetParts(rec, ex), isRec = rec.kind === 'rec';
     return `<div class="ex2">
       <div class="h">${exName(ex)}<span class="kg">${t.kg}</span></div>
-      <div class="m"><span>${isRec ? t.reps : rec.kind === 'last' ? lastText(rec.last, ex) : 'First time: find a comfortable weight.'}</span>${isRec ? `<button class="link" data-act="why" data-k="p${esc(id)}">${why ? 'Hide' : 'Why?'}</button>` : ''}</div>
+      <div class="m"><span>${isRec ? t.reps : rec.kind === 'last' ? lastText(rec.last, ex) : firstTime(ex)}</span>${isRec ? `<button class="link" data-act="why" data-k="p${esc(id)}">${why ? 'Hide' : 'Why?'}</button>` : ''}</div>
       ${isRec && why ? `<ul class="why">${rec.reasons.map(r => `<li>${esc(r)}</li>`).join('')}<li class="muted">${lastText({ date: rec.base.date, location: rec.base.location, sets: rec.base.sets }, ex)}</li></ul>` : ''}
       ${edit ? `<div class="tools"><button class="icon" data-act="mv" data-i="${i}" data-d="-1" aria-label="Move up">${UP}</button><button class="icon" data-act="mv" data-i="${i}" data-d="1" aria-label="Move down">${DOWN}</button><button class="icon" data-act="rmPlan" data-i="${i}" aria-label="Remove">${XX}</button></div>` : ''}
     </div>`;
@@ -668,6 +668,13 @@ routes.plan = function plan() {
 routes.plan.solo = () => true;
 
 // A target in two parts: the weight (read first) and the reps.
+// An exercise that was never logged: how to choose the first weight, in the exercise's own rep range.
+function firstTime(ex) {
+  if (ex.kind === 'mobility' || ex.format === 'hold' || ex.format === 'dist') return 'First time: just log what you do.';
+  const lo = ex.repMin || 8, hi = ex.repMax || 12, reps = lo === hi ? lo : `${lo}–${hi}`;
+  return ex.format === 'wr' ? `First time: pick a weight you can lift ${reps} times.` : `First time: aim for ${reps} clean reps.`;
+}
+
 function targetParts(rec, ex) {
   if (!rec || rec.kind !== 'rec') return { kg: '', reps: '' };
   const per = rec.repsBySet || [], side = sides(ex) ? ' each side' : '';
@@ -890,7 +897,7 @@ function entryCard(s, e, ei) {
   const head = `<div class="h">${exName(ex)}<button class="ib ${more ? 'on' : ''}" data-act="exMore" data-e="${ei}" aria-label="Options"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button><button class="ib" data-act="exOpen" data-e="${ei}" aria-label="Fold">${icon('x', 20, 2).replace(ICONS.x, 'M6 15l6-6 6 6')}</button></div>`;
   const tline = t && t.kind === 'rec'
     ? `<p class="tg">${tp.kg ? `<b>${tp.kg}</b> · ` : ''}${tp.reps}<button class="link" data-act="why" data-k="w${ei}">${why ? 'Hide' : 'Why?'}</button></p>${why ? `<ul class="why">${t.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}`
-    : t && t.kind === 'last' ? `<p class="tg muted">${lastText(t.last, ex)}</p>` : '';
+    : t && t.kind === 'last' ? `<p class="tg muted">${lastText(t.last, ex)}</p>` : !t ? `<p class="tg muted">${firstTime(ex)}</p>` : '';
   const tools = more ? `<div class="tools"><button class="btn" data-act="emv" data-i="${ei}" data-d="-1">${UP}Up</button><button class="btn" data-act="emv" data-i="${ei}" data-d="1">${DOWN}Down</button><button class="btn danger" data-act="erm" data-i="${ei}">Remove</button></div>` : '';
   const cols = ex.format === 'hold' ? (sides(ex) ? ['R sec', 'L sec'] : ['sec'])
     : ex.format === 'dist' ? ['m']
@@ -1273,39 +1280,42 @@ function overviewHtml() {
     km: { label: 'Km', unit: 'km run', c: km1(cur.km), p: km1(prev.km), fmt: id, col: 'var(--run)' },
   };
   const k = M[ui.ovM] ? ui.ovM : 'sets', m = M[k], d = k === 'km' ? km1(m.c - m.p) : m.c - m.p;
+  // Compare only when the period before is complete; someone who just started would otherwise see a rise that is not there.
+  const from = compareFrom(S.sessions, S.runs, S.activities, days), fair = !!from && from <= today();
   // Change vs the period before: up in colour, down neutral grey (never red).
-  const delta = (x, fmt = id) => (x > 0 ? `<em class="up" data-d="${x}">+${fmt(x)}</em>` : x < 0 ? `<em data-d="${x}">−${fmt(-x)}</em>` : '<em data-d="0">same</em>');
+  const delta = (x, fmt = id) => (!fair ? '' : x > 0 ? `<em class="up" data-d="${x}">+${fmt(x)}</em>` : x < 0 ? `<em data-d="${x}">−${fmt(-x)}</em>` : '<em data-d="0">same</em>');
   const before = `the ${days} days before`;
   const word = k === 'sets' || k === 'sessions' ? (d > 0 ? 'more' : 'fewer') : d > 0 ? 'more' : 'less';
-  const say = !m.p && !m.c ? 'Nothing logged in these days yet' : !m.p ? `${m.unit} in ${days} days` : d === 0 ? `${m.unit}, the same as ${before}` : `${m.unit}. <span class="${d > 0 ? 'up' : ''}">${m.fmt(k === 'km' ? km1(Math.abs(d)) : Math.abs(d))} ${word}</span> than ${before}`;
+  const say = !m.p && !m.c ? 'Nothing logged in these days yet' : !fair || !m.p ? `${m.unit} in ${days} days` : d === 0 ? `${m.unit}, the same as ${before}` : `${m.unit}. <span class="${d > 0 ? 'up' : ''}">${m.fmt(k === 'km' ? km1(Math.abs(d)) : Math.abs(d))} ${word}</span> than ${before}`;
   const run = (win) => cumulative(S.sessions, S.runs, exById, win, days)[k];
   const a = run(w.cur), b = run(w.prev);
   const short = k === 'time' ? v => `${Math.round(v / 3600)}h` : k === 'km' ? v => id(km1(v)) : id;
   const full = k === 'time' ? hm : short;
-  const tips = a.map((v, i) => `Day ${i + 1}: <b>${full(v)}</b> now, ${full(b[i])} before`);
-  const paceD = cur.easyPace != null && prev.easyPace != null ? Math.round(prev.easyPace - cur.easyPace) : null;
+  const tips = a.map((v, i) => `Day ${i + 1}: <b>${full(v)}</b>${fair ? ` now, ${full(b[i])} before` : ''}`);
+  const paceD = fair && cur.easyPace != null && prev.easyPace != null ? Math.round(prev.easyPace - cur.easyPace) : null;
   const paceTxt = paceD == null ? '' : paceD > 0 ? `<em class="up" data-d="${paceD}">${paceD} s faster</em>` : paceD < 0 ? `<em data-d="${paceD}">${-paceD} s slower</em>` : '<em data-d="0">same</em>';
   const kv = (l, v, e) => `<div class="kv"><span>${l}</span><span>${e}<b>${v}</b></span></div>`;
-  const max = Math.max(1, ...GROUPS_SHOWN.flatMap(g => [cur.groups[g], prev.groups[g]]));
+  const max = Math.max(1, ...GROUPS_SHOWN.flatMap(g => (fair ? [cur.groups[g], prev.groups[g]] : [cur.groups[g]])));
   // Before and now on one line; the bar between them is the change. Used for muscles and for places.
-  const cmp = (l, c, p, mx, attr) => { const x = c / mx * 100, y = p / mx * 100;
-    return `<div class="mg" ${attr}="${l}"><span>${l}</span><div class="tr"><u class="${c < p ? 'dn' : ''}" style="left:${Math.min(x, y).toFixed(1)}%;width:${Math.abs(x - y).toFixed(1)}%"></u><s style="left:${y.toFixed(1)}%"></s><i style="left:${x.toFixed(1)}%;--b:${y.toFixed(1)}%"></i></div><span class="n"><b>${c}</b> ${delta(c - p)}</span></div>`; };
-  const maxL = Math.max(1, ...LOCS.flatMap(l => [cur.loc[l], prev.loc[l]]));
+  // Nothing to compare with yet: one bar from zero.
+  const cmp = (l, c, p, mx, attr) => { const x = c / mx * 100, y = fair ? p / mx * 100 : 0;
+    return `<div class="mg" ${attr}="${l}"><span>${l}</span><div class="tr"><u class="${fair && c < p ? 'dn' : ''}" style="left:${Math.min(x, y).toFixed(1)}%;width:${Math.abs(x - y).toFixed(1)}%"></u>${fair ? `<s style="left:${y.toFixed(1)}%"></s>` : ''}<i style="left:${x.toFixed(1)}%;--b:${y.toFixed(1)}%"></i></div><span class="n"><b>${c}</b> ${delta(c - p)}</span></div>`; };
+  const maxL = Math.max(1, ...LOCS.flatMap(l => (fair ? [cur.loc[l], prev.loc[l]] : [cur.loc[l]])));
   const ups = GROUPS_SHOWN.map(g => [g, cur.groups[g] - prev.groups[g]]).sort((x, y) => y[1] - x[1]), top = ups[0][1] > ups[1][1] ? ups[0] : ['', 0];
   return `<div class="ov" style="--c:${m.col}">
   ${seg('ovDays', [[30, '1 month'], [90, '3 months']], days)}
   <span class="hero-n" data-hero="${m.c}" aria-label="${m.fmt(m.c)}">${k === 'time' ? m.fmt(m.c).replace(/([hm])/g, '<small>$1</small>') : m.fmt(m.c)}</span>
-  <p class="hero-l">${say}</p>
-  ${compareChart(a, b, { color: m.col, fmt: short, tips, from: 'Day 1', to: `Day ${days}`, hint: `<span class="kk"><i style="background:${m.col}"></i>${range(w.cur)}</span><span class="kk"><i></i>${range(w.prev)}</span>` })}
+  <p class="hero-l">${say}</p>${from && !fair ? `<p class="ovn">Your first comparison is on ${fmtShort(from)}</p>` : ''}
+  ${compareChart(a, fair ? b : null, { color: m.col, fmt: short, tips, from: 'Day 1', to: `Day ${days}`, hint: `<span class="kk"><i style="background:${m.col}"></i>${range(w.cur)}</span>${fair ? `<span class="kk"><i></i>${range(w.prev)}</span>` : ''}` })}
   <div class="cells">${Object.entries(M).map(([key, x]) => `<button class="cell ${key === k ? 'on' : ''}" style="--c:${x.col}" data-act="ovM" data-k="${key}"><span>${x.label}</span><b>${x.fmt(x.c)}</b>${delta(key === 'km' ? km1(x.c - x.p) : x.c - x.p, x.fmt)}</button>`).join('')}</div>
-  <h2>${top[1] > 0 ? `${top[0]} ${top[0].endsWith('s') ? 'are' : 'is'} up the most` : 'Muscle groups'}</h2>
+  <h2>${fair && top[1] > 0 ? `${top[0]} ${top[0].endsWith('s') ? 'are' : 'is'} up the most` : 'Muscle groups'}</h2>
   ${GROUPS_SHOWN.map(g => cmp(g, cur.groups[g], prev.groups[g], max, 'data-g')).join('')}
-  <div class="key"><span><i></i>Now</span><span><i class="b"></i>Before</span><span>Sets, with core and mobility</span></div>
+  <div class="key">${fair ? '<span><i></i>Now</span><span><i class="b"></i>Before</span>' : ''}<span>Sets, with core and mobility</span></div>
   <h2>${whereLabel(cur.loc)} <span class="small">where you trained</span></h2>
   ${LOCS.map(l => cmp(l, cur.loc[l], prev.loc[l], maxL, 'data-loc')).join('')}
   <p class="hint">Lifting, runs, rides and swims</p>
   <h2>Running</h2><div style="--c:var(--run)">${kv('Runs', cur.runs, delta(cur.runs - prev.runs))}${kv('Distance', `${km1(cur.km)} km`, delta(km1(km1(cur.km) - km1(prev.km))))}${kv('Easy pace', cur.easyPace == null ? '–' : `${fmtDur(cur.easyPace)} /km`, paceTxt)}</div>
-  ${cur.bikes + cur.swims + prev.bikes + prev.swims ? `<h2>Bike and swim</h2><div style="--c:var(--run)">${kv('Bike rides', cur.bikes, delta(cur.bikes - prev.bikes))}${kv('Swims', cur.swims, delta(cur.swims - prev.swims))}${kv('Time', hm(cur.actSec), delta(Math.round((cur.actSec - prev.actSec) / 60) * 60, hm))}</div>` : ''}</div>`;
+  ${cur.bikes + cur.swims + (fair ? prev.bikes + prev.swims : 0) ? `<h2>Bike and swim</h2><div style="--c:var(--run)">${kv('Bike rides', cur.bikes, delta(cur.bikes - prev.bikes))}${kv('Swims', cur.swims, delta(cur.swims - prev.swims))}${kv('Time', hm(cur.actSec), delta(Math.round((cur.actSec - prev.actSec) / 60) * 60, hm))}</div>` : ''}</div>`;
 }
 
 // ---------- PROGRESS ----------

@@ -17,7 +17,7 @@ import * as PG from '../js/program.js';
 import { parseDur, fmtDur, parseRest } from '../js/util.js';
 import { muscleVolume, muscleFigure, SHADES } from '../js/muscles.js';
 import { niceAxis } from '../js/charts.js';
-import { overview, periods, whereLabel } from '../js/overview.js';
+import { overview, compareFrom, periods, whereLabel } from '../js/overview.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -209,6 +209,13 @@ function unitTests() {
     check('where labels: "Offshore and Home", "Mostly Home", "All Gym", "No training"', whereLabel(o.cur.loc) === 'Offshore and Home' && whereLabel(o.prev.loc) === 'Mostly Home' && whereLabel({ Home: 0, Gym: 3, Offshore: 0 }) === 'All Gym' && whereLabel({ Home: 0, Gym: 0, Offshore: 0 }) === 'No training');
     const o3 = overview(sessions, runs, id => X[id], '2026-11-28', 90);
     check('3 months: 31 Aug–28 Nov, includes the older sessions', o3.windows.cur[0] === '2026-08-31' && o3.cur.sessions === 6 && o3.cur.liftSets === 14, `${o3.windows.cur} ${o3.cur.sessions} ${o3.cur.liftSets}`);
+    // New here: compare only from the day the period before is complete (first day logged = day 1 of 60 or 180).
+    const one = [S('n1', '2026-10-01T07:00', '2026-10-01T08:00', 'Home', [])], later = [{ id: 'r', date: '2026-10-05T06:00', distKm: 5, durSec: 1500 }];
+    check('first comparison: day 60 for 1 month, day 180 for 3 months', compareFrom(one, later, [], 30) === '2026-11-29' && compareFrom(one, later, [], 90) === '2027-03-29', `${compareFrom(one, later, [], 30)} ${compareFrom(one, later, [], 90)}`);
+    check('that day is the first on which the period before starts on or after the first day logged', periods('2026-11-29', 30).prev[0] === '2026-10-01' && periods('2027-03-29', 90).prev[0] === '2026-10-01');
+    check('the first thing logged counts, also a run or a ride; an open session does not; nothing logged = no date',
+      compareFrom([], later, [], 30) === '2026-12-03' && compareFrom(one, later, [{ date: '2026-09-30T18:00', sport: 'bike' }], 30) === '2026-11-28'
+      && compareFrom([S('x', '2026-09-01T07:00', null, 'Home', [], 'active')], later, [], 30) === '2026-12-03' && compareFrom([], [], [], 30) === null);
   }
 
   section('Target hit: heavier and at least as strong counts');
@@ -520,7 +527,7 @@ function phone(srv) {
 const person = (n, email = `person${n}@example.com`) => ({ sub: `google-${n}`, email });
 
 async function cloudTests() {
-  section('Login on Cloudflare (v5.3)');
+  section('Login on Cloudflare');
   const srv = await cloudServer(), db = srv.env.DB.raw, count = t => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
   const owner = phone(srv), a = phone(srv), b = phone(srv);
   const first = await a.call('/api/login'), to = new URL(first.headers.get('Location')), q = Object.fromEntries(to.searchParams), trip = first.headers.getSetCookie()[0];
@@ -605,6 +612,8 @@ async function loginPages(browser, srv, URL, errors) {
   await l.goto(`${URL}#/body`); await l.fill('#bwKg', '71.5'); await l.click('[data-act=saveBw]'); await l.waitForSelector('.bwv');
   const swOn = await l.evaluate(() => navigator.serviceWorker.ready.then(() => true)); await lc.setOffline(true); await l.goto(URL); await l.waitForSelector('.week');
   check('signed in once: the app opens without internet', swOn && await l.locator('.tabbar').count() === 1); await lc.setOffline(false);
+  const g = await lc.newPage(), gate = await g.goto(`${URL}cdn-cgi/access/authorized`); await g.close();
+  check('Cloudflare\'s own pages (/cdn-cgi/) are never answered with the saved app', gate.status() === 404 && !gate.fromServiceWorker());
   inv('del', 'person9@example.com'); await l.goto(`${URL}#/more`); await l.reload(); await l.waitForSelector('text=Login ended');
   check('login ended: the app stays open with its data and offers "Sign in again"', /Sign in again/.test(await text()) && await l.locator('.bk').count() === 1);
   inv('add', 'person8@example.com'); cloud.who = person(8); await l.click('button:has-text("Sign in again")'); await l.waitForSelector('.dlg');
@@ -727,7 +736,7 @@ async function browserTests() {
     section('Plan and log a session');
     await tab('Home'); await p.click('button[data-act=newPlan]');
     await p.click('button.chip:has-text("Offshore")');
-    check('offshore note about sleep', await p.locator('text=sleep is recorded').count() === 1);
+    check('Offshore: no extra note under the sleep question', await p.locator('main .hint', { hasText: /sleep/i }).count() === 0 && await p.locator('text=Sleep last night').count() === 1);
     await p.click('button[data-act=openPicker]');
     const heads = await p.locator('.sheetbody h3').allInnerTexts();
     check('picker shows Recent then A–Z', /RECENT/i.test(heads[0] || '') && heads.some(h => /A–Z/.test(h)), heads.join('|'));
@@ -1417,7 +1426,7 @@ async function browserTests() {
       await q.reload(); await q.waitForSelector('.week');
       await q.click('.tabbar a:has-text("Progress")'); await q.click('.tabs button:has-text("Overview")'); await q.waitForSelector('.ov');
       // The four numbers on top (Sets, Sessions, Time, Km) and the plain rows below, as "value|change".
-      const cells = () => q.locator('.cell').evaluateAll(cs => cs.map(c => `${c.querySelector('b').textContent}|${c.querySelector('em').textContent}`));
+      const cells = () => q.locator('.cell').evaluateAll(cs => cs.map(c => `${c.querySelector('b').textContent}|${c.querySelector('em')?.textContent ?? ''}`));
       const rowsOf = () => q.locator('.kv').evaluateAll(cs => Object.fromEntries(cs.map(c => [c.firstElementChild.textContent, `${c.querySelector('b').textContent}|${c.querySelector('em')?.textContent ?? ''}`])));
       const top = await cells(), kv = await rowsOf();
       check('screen: working sets 6 (+3), sessions 3 (+1), time 1h 45m (−15m), 15 km (+10)', top.join(' ; ') === '6|+3 ; 3|+1 ; 1h 45m|−15m ; 15|+10', top.join(' ; '));
@@ -1439,7 +1448,51 @@ async function browserTests() {
       await q.click('[data-name=ovDays][data-val="90"]');
       const top3 = await cells();
       check('3 months: working sets 14, sessions 6', top3[0].startsWith('14|') && top3[1].startsWith('6|'), top3.join(' ; '));
+      check('3 months with 61 days of training: no comparison yet, the same person has one for 1 month', top3.every(t => t.endsWith('|')) && /Your first comparison is on \d+ \w{3}/.test(await q.locator('.ovn').innerText()));
       await c.close();
+    }
+    section('New here: first weights and first month (v5.4)');
+    {
+      // Trains the same every 3 days since day 1. On day 59 nothing may look like a rise; on day 60 the comparison is there.
+      const fresh = async days => {
+        const c = await browser.newContext({ viewport: { width: 360, height: 800 } }), q = await c.newPage();
+        q.setDefaultTimeout(8000); q.on('pageerror', e => errors.push(e.message));
+        await q.goto(URL); await q.waitForSelector('.week');
+        if (days) {
+          await q.evaluate(days => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => {
+            const t = r.result.transaction(['exercises', 'sessions', 'runs'], 'readwrite'), pad = v => String(v).padStart(2, '0');
+            t.objectStore('exercises').getAll().onsuccess = ev => { const id = ev.target.result.find(e => e.name === 'Bench Press (Dumbbell)').id;
+              for (let i = days - 1; i >= 0; i -= 3) { const x = new Date(); x.setDate(x.getDate() - i); const d = `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+                t.objectStore('sessions').put({ id: `n${i}`, start: `${d}T06:00`, end: `${d}T07:00`, location: 'Home', status: 'done', entries: [{ exId: id, order: 0, sets: [{ w: 12, r: 10 }, { w: 12, r: 10 }] }] });
+                t.objectStore('runs').put({ id: `m${i}`, date: `${d}T05:00`, type: 'Easy', distKm: 5, durSec: 2400, location: 'Home' }); } };
+            t.oncomplete = res; }; }), days);
+          await q.reload(); await q.waitForSelector('.week');
+        }
+        await q.goto(URL + '#/progress'); await q.click('.tabs button:has-text("Overview")'); await q.waitForSelector('.ov');
+        return { c, q, text: async () => (await q.locator('.ov').innerText()).replace(/\s+/g, ' '), marks: () => q.locator('.ov em, .ov .mg s, .ov .key i').count(), ends: () => q.locator('.ov svg.chart text.end').count() };
+      };
+      const [none, d45, d59, d60] = await Promise.all([0, 45, 59, 60].map(fresh));
+      check('nothing logged: friendly, no date, no "same"', /Nothing logged in these days yet/.test(await none.text()) && await none.q.locator('.ovn').count() === 0 && await none.marks() === 0);
+      const t45 = await d45.text();
+      check('day 45: only this period (20 sets), one line, no change anywhere, and the date of the first comparison', /20 working sets in 30 days Your first comparison is on \d+ \w{3}/.test(t45) && !/more|fewer|before|up the most/i.test(t45) && await d45.marks() === 0 && await d45.ends() === 1, t45.slice(0, 200));
+      check('day 59: still no comparison, date is tomorrow', await d59.marks() === 0 && await d59.q.evaluate(() => { const x = new Date(); x.setDate(x.getDate() + 1); return document.querySelector('.ovn').textContent.endsWith(` ${x.getDate()} ${x.toLocaleString('en', { month: 'short' })}`); }));
+      check('day 60: compared, and the same training reads as the same', /the same as the 30 days before/.test(await d60.text()) && await d60.ends() === 2 && await d60.q.locator('.ovn').count() === 0 && await d60.marks() > 10, (await d60.text()).slice(0, 160));
+      await d60.q.click('[data-name=ovDays][data-val="90"]');
+      check('day 60, 3 months: no comparison before day 180', await d60.marks() === 0 && await d60.q.locator('.ovn').count() === 1);
+      check('a chart point without a comparison says only its own number', !/before/.test(await d60.q.locator('.ov circle[data-tip]').last().getAttribute('data-tip')));
+      check('new person: Overview fits a 360 px screen', await d45.q.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      for (const x of [d45, d59, d60]) await x.c.close();
+      // The first plan: how to choose a weight, in each exercise's own range; never a made-up number.
+      const q = none.q;
+      await q.goto(URL + '#/plan'); await q.click('button[data-act=addPlanEx], button:has-text("Add exercise")'); await q.waitForSelector('[data-act=pick]');
+      const FIRST = { 'Goblet Squat': 'First time: pick a weight you can lift 8–12 times.', 'Push Up': 'First time: aim for 8–12 clean reps.', Plank: 'First time: just log what you do.', Clamshell: 'First time: just log what you do.' };
+      for (const n of Object.keys(FIRST)) await q.locator('[data-act=pick]', { has: q.locator(`span:text-is("${n}")`) }).first().click();
+      await q.click('.sheethead [data-act=closePicker]'); await q.waitForSelector('.ex2');
+      const seen = await q.locator('.ex2').evaluateAll(es => Object.fromEntries(es.map(e => [e.querySelector('.h').innerText.trim(), e.querySelector('.m span').textContent])));
+      check('Plan, first time: weight, bodyweight, hold and mobility each say the right thing', Object.entries(FIRST).every(([n, t]) => seen[n] === t), JSON.stringify(seen));
+      await q.click('button:has-text("Home")'); await q.click('button:has-text("Start session")'); await q.waitForSelector('.exopen');
+      check('the open exercise says it too, and the fields stay empty', (await q.locator('.exopen .tg').innerText()) === FIRST['Goblet Squat'] && await q.locator('.exopen input').evaluateAll(xs => xs.every(x => !x.value)));
+      await none.c.close();
     }
     section('Design v5.0');
     {

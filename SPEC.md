@@ -15,7 +15,7 @@ Personal lifting + running + mobility log. Offline-first, single user, no accoun
 | Sleep last night | ≤4, 5, 6, 7, 8+ h |
 
 Work hours are not asked: Offshore always means a 12 h shift before training, Home/Gym means no work.
-Offshore: sleep can still be recorded, but it is not used for targets (training on the rig always follows a shift, sleep comes after). Offshore targets follow previous offshore sessions and RIR.
+Offshore: sleep can still be recorded, but it is not used for targets (training on the rig always follows a shift, sleep comes after). Offshore targets follow previous offshore sessions and RIR. The screen says nothing about this (v5.4: the note under the sleep question is gone).
 Performance is compared against sessions in the same location first.
 
 ## Exercises
@@ -34,7 +34,7 @@ Each exercise has:
 
 ## Lift session flow
 1. **Check-in**: location, sleep.
-2. **Plan**: pick 5–7 exercises and order them. The app shows a recommended weight × reps × sets for each, with the reasons.
+2. **Plan**: pick 5–7 exercises and order them. The app shows a recommended weight × reps × sets for each, with the reasons. An exercise that was never logged gets no invented weight (v5.4), but a way to choose one, here and during the session: "First time: pick a weight you can lift 8–12 times." (the exercise's own range; without weight "aim for 8–12 clean reps"; holds, distances and mobility "just log what you do").
 3. **Log**: enter actual weight and reps per set (Left/Right for unilateral). Optional "reps left in tank" (0/1/2/3+) on the last set. Drop sets are added to a set (with Left/Right reps for unilateral exercises) and count for volume, not for recommendations.
    **One exercise open at a time** (v5.0): the first unfinished one is open; every other exercise is one row (name, target). When all its sets are ticked, the next one opens below while the finished one stays open for reps in tank, note or a drop set. It folds to one row (its sets, then a tick; "New best" next to the tick when it was a record) at the first tick of another exercise. A half-done row shows "1 of 2". Tap a row to open it; one opened by hand never folds by itself. The set you tap stays under your finger when a card above folds.
    **Barbell at the top**: one plate per exercise on each side; every set done fills its plate. "N of M sets" is under it.
@@ -143,6 +143,7 @@ Three tabs so charts never mix: **Lifting | Running | Overview**.
 Chart axes always use whole numbers with round steps (13, 14 … 18 kg; 0, 10, 20 km; pace in round steps such as 7:00, 7:10, 7:20), so 17.5 kg sits between 17 and 18.
 
 - **Overview**: **1 month** (last 30 days, today included) or **3 months** (last 90 days), each compared with the same number of days just before ("30 Oct – 28 Nov vs 30 Sep – 29 Oct").
+  - **New here** (v5.4): no comparison until the period before is fully covered by the person's own training, 60 days (1 month) or 180 days (3 months) after the first thing logged. Until then: only this period's numbers, line and bars, and "Your first comparison is on 12 Feb". Otherwise the same training every week would look like a big rise.
   - **One big number and one chart**: Sets, Sessions, Time or Km — tap one of the four. The chart adds up day by day: colour = this period, grey = the period before; the end of the line is the big number. The sentence says it in words ("12 more than the 30 days before").
   - *Muscle groups*: Legs, Back, Chest, Shoulders, Arms, Core — each set counts once, for the group of the exercise's main muscle, counted like the muscle map (core and mobility included; running drills and stretches not). Dot = now, thin mark = before, and the bar between them is the change.
   - *Where you trained*: the same kind of line for Home, Gym and Offshore; every session, run, ride and swim with a location counts once. The heading is a short label ("Mostly Offshore" when one place has 60% or more, "Offshore and Home" otherwise, "All Gym" when only one).
@@ -254,20 +255,20 @@ Keep it to these; no new colours for other features.
 - Text on screen cannot be selected (fields you type in can), so tapping or pressing text never opens Chrome's Touch to Search or the iPhone copy menu.
 - Every release: bump `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` (shown at the bottom of More).
 
-## Cloudflare (v5.3, being tested)
+## Cloudflare (login live since v5.3, being tested)
 Goal: like any normal app. Sign in, and it opens; later, everything is saved to the account without manual backups. Google sign-in; the owner of the Cloudflare account can technically read stored data, as with Hevy. (Dropped: Cloudflare Access, which asks for a card or ends every login after 7 days; invitation codes; a separate backup password.)
 1. **Login only (v5.3)**: no training data is sent. Must work from the home screen on Android and iPhone before step 2. GitHub Pages stays as it was, without a login, as the way back.
-2. **Automatic saving (v5.4)**: every record goes to the account by itself; a new phone gets everything back. Two weeks with trial data first.
-3. **Others**: family on the free address; outsiders only after an own domain and "delete my account".
+2. **Automatic saving (v5.5)**: every record goes to the account by itself; a new phone gets everything back. Two weeks with trial data first.
+3. **Others**: family on the free address; outsiders only after an own domain, "delete my account" and **sign-in with any email address** (a 6-digit code by email, no password, next to Google; sending the code needs the own domain). The same email address = the same account, whichever way they sign in.
 
 **What people see**
 - Login page: logo, "Every set. Every kilometer." (rolls once and stops, one color), Continue with Google, "Invite only · Privacy". It appears only when nobody has signed in on this phone, or after Sign out.
 - Signed in once, the app opens without internet. A login lasts 6 months from its last use. If it ends, or the person is removed, the app stays open with all its data and More shows "Login ended" with "Sign in again".
 - More → Account: who is signed in, Privacy, Sign out. **People only for the owner**: add, remove, send the link. No email is sent by the app.
 - One phone, one person: a phone with training on it refuses another account.
-- Privacy page: short and calm. It must stay true to what is built; update it with v5.4.
+- Privacy page: short and calm. It must stay true to what is built; update it with v5.5.
 
-**How it is built**: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/` and marks `<html data-cloud>`, which switches the login on), `cloud/worker.js` (`api/login`, `api/callback`, `api/me`, `api/logout`, `api/people`), `js/cloud.js` (the app's side), a D1 database (`invites`, `users`, `devices`). The service worker never answers `api/`. Set-up steps: `cloud/README.md`.
+**How it is built**: `wrangler.jsonc` (settings), `cloud/build.mjs` (copies only the app's files to `dist/` and marks `<html data-cloud>`, which switches the login on), `cloud/worker.js` (`api/login`, `api/callback`, `api/me`, `api/logout`, `api/people`), `js/cloud.js` (the app's side), a D1 database (`invites`, `users`, `devices`). The service worker never answers `api/` or `/cdn-cgi/` (Cloudflare's own pages). Set-up steps: `cloud/README.md`.
 
 **Rules of the login**
 - Google by page redirect only (state, nonce, PKCE); never a Google script. Only the email address is asked for.

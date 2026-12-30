@@ -82,6 +82,13 @@ export function overview(sessions, runs, exById, today, days, acts = []) {
   return { windows: w, cur: stats(sessions, runs, exById, w.cur, acts), prev: stats(sessions, runs, exById, w.prev, acts) };
 }
 
+// First day on which the period before is fully covered by this person's own training (null = nothing logged yet).
+// Until then a comparison would only show that they had not started: the same training every week would look like a big rise.
+export function compareFrom(sessions, runs, acts, days) {
+  const first = [...sessions.filter(s => s.status === 'done').map(s => s.start), ...runs.filter(r => r.distKm > 0).map(r => r.date), ...acts.map(a => a.date)].sort()[0];
+  return first ? shift(day(first), 2 * days - 1) : null;
+}
+
 // Day-by-day running totals for a window, so a chart can lay this period over the one before. The last value of each
 // list equals the total from stats() for the same window.
 export function cumulative(sessions, runs, exById, [from], days) {

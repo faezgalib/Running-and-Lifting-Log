@@ -18,7 +18,7 @@ At https://console.cloud.google.com, with the owner's Google account. If it asks
 4. Leave the status on **Testing**. **Publish app** now asks for a home page and privacy policy on an own domain, which comes later. Google exempts apps that ask only for the email address: no list of test users, no warning, no 7-day limit. If Google still refuses someone, add their address in **Audience** → **Test users**.
 
 ## 3. Three secrets
-Cloudflare → **Workers & Pages** → `lift-run-journey` → **Settings** → **Variables and Secrets** → add, type **Secret**:
+Cloudflare → **Workers & Pages** → `lift-run-journey` → **Settings** → **Runtime variables and secrets** (Production) → **Add variable**, type **Secret**, then **Deploy**. **Not** the variables under **Build**: those exist only while the app is being deployed, and the login would keep saying it is not ready.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: from step 2.3.
 - `OWNER_EMAIL`: the Google account that may add and remove people.
 

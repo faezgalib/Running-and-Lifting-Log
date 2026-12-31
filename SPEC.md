@@ -272,6 +272,7 @@ Goal: like any normal app. Sign in, and it opens; everything is saved to the acc
 - **People** also shows the owner when each person last used the app and their sessions and runs this month. Never what is in them. Removing a person deletes their training after 30 days; invited again before that, it is still there.
 - Sign out waits until everything is saved.
 - **A page that fails says so** (v5.6): "This page did not open" with the error in small type and the tab bar. The screen never stays on the page before, where every tap and Back seem dead.
+- **Sets without reps** (v5.6.1): a set ticked with nothing typed stays in the session, but gives no target. The target comes from the last session with real reps, and an exercise without any is a first time.
 - **Keep words off the screen**: show the state, do not explain how the app works (owner, v5.5).
 - Privacy page: short and calm. It must stay true to what is built. It says that the owner sees usage and is technically able to open the data, and that everything is gone within 40 days (30 days, plus the 7-day history of the database).
 

@@ -42,6 +42,15 @@ function unitTests() {
   const ctx = (loc, sleep = null, position = 0) => ({ location: loc, sleep, start: '2026-11-18T06:40', position });
   const bench = ex('Bench Press (Dumbbell)');
   let r = recommend(bench, ctx('Offshore'), { sessions: [sess(bench, [{ w: 16, r: 12 }, { w: 16, r: 10, rir: 1 }])] });
+  { // v5.6.1: a set ticked with nothing typed (no reps) stopped the whole Plan page (owner, 31 Dec 2026)
+    const shapes = [[{ doneAt: 1, drop: [] }], [{ w: 40 }], [{ w: 40, r: 0 }], [{ sec: 60 }], [{ w: 40, m: 30 }], [{ w: '', r: '' }]], fine = [{ w: 16, r: 10 }, { w: 16, r: 9 }];
+    const at = (ses, n) => ({ ...ses, start: `2026-03-${n}T06:00` }), bad = [];
+    for (const x of [bench, { ...bench, format: 'r', step: 0 }, { ...bench, unilateral: true }]) for (const sets of shapes) {
+      const alone = recommend(x, ctx('Gym'), { sessions: [at(sess(x, sets), 10)] }), before = recommend(x, ctx('Offshore'), { sessions: [at(sess(x, fine), 10), at(sess(x, sets), 12)] }), only = recommend(x, ctx('Offshore'), { sessions: [at(sess(x, fine), 10)] });
+      if (alone.kind !== 'none' || JSON.stringify(before) !== JSON.stringify(only)) bad.push(JSON.stringify([x.format, sets, alone.kind, before.repsBySet]));
+    }
+    check('sets without reps: no target from them, the last real session counts', !bad.length, bad.join(' '));
+  }
   check('per-set targets: 12,10 RIR1 → 12,11 @16', r.weight === 16 && r.repsBySet.join() === '12,11', JSON.stringify(r.repsBySet));
   r = recommend(bench, ctx('Offshore'), { sessions: [sess(bench, [{ w: 16, r: 9 }, { w: 16, r: 8, rir: 3 }])] });
   check('RIR 3+ → +2 reps', r.repsBySet.join() === '11,10', JSON.stringify(r.repsBySet));
@@ -1386,6 +1395,40 @@ async function browserTests() {
       const hit = Object.keys(inj).filter(k => inj[k]);
       check('HTML inside stored data never becomes part of any page', hit.length === 0 && errs.length === 0, JSON.stringify(inj) + ' ' + errs.join(' | '));
       check('that text was really on the pages, shown as plain text', ['home', 'history', 'body', 'races', 'session', 'exercises'].every(k => seen[k]), JSON.stringify(seen));
+      await c.close();
+    }
+    section('Sets without numbers never stop a page');
+    {
+      const c = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), q = await c.newPage(), errs = [];
+      q.setDefaultTimeout(9000); q.on('pageerror', e => errs.push(e.message)); q.on('console', m => m.type() === 'error' && errs.push(m.text()));
+      await q.goto(URL); await q.waitForSelector('.week');
+      const opened = async sel => { await q.waitForSelector('main'); await q.waitForTimeout(150); return !(await q.locator('main').innerText()).includes('did not open') && (!sel || await q.locator(sel).count() > 0); };
+      // By hand: a new exercise, one set ticked with nothing typed, Finish. Then Lift again.
+      const lift = async () => { await q.click('[data-act=newPlan]'); await q.waitForTimeout(200); };
+      await lift(); await q.click('.chip:has-text("Gym")'); await q.click('[data-act=openPicker]'); await q.fill('#pickq', 'Bench Press (Dumbbell)'); await q.locator('.sheet .pick').first().click(); if (await q.locator('.sheet').count()) await q.click('.sheethead [data-act=closePicker]');
+      await q.click('[data-act=startSession]'); await q.waitForSelector('.setrow'); await q.locator('button.done').first().click(); await q.locator('[data-act=finish]').first().click(); await q.waitForSelector('.done1');
+      await q.goto('about:blank'); await q.goto(URL); await q.waitForSelector('.week'); await lift();
+      check('a set ticked with nothing typed, saved: Lift opens again', await opened('.checkin') && await q.locator('[data-act=copyLast]').count() + await q.locator('[data-act=openPicker]').count() > 0);
+      await q.click('.chip:has-text("Gym")'); if (await q.locator('[data-act=copyLast]').count()) await q.click('[data-act=copyLast]');
+      check('and that exercise can be planned again, as a first time', await opened('.ex2') && /First time/.test(await q.locator('.ex2').innerText()));
+      await q.click('[data-act=startSession]'); check('and started', await opened('.setrow'));
+      // Every shape of incomplete set, in every kind of exercise, on every page.
+      const ids = await q.evaluate(async () => {
+        const { db } = await import('./js/db.js'), sh = [[{ doneAt: 1, drop: [] }], [{ w: 40, drop: [] }], [{ r: 0 }], [{ sec: 60 }], [{ w: 40, m: 30 }], [{ rL: 8 }], [{ w: null, r: null, drop: [{ w: 5 }] }]];
+        const ex = (await db.all('exercises')).filter((e, i) => e.kind === 'lift' ? i % 3 === 0 : i % 5 === 0), iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T07:00`;
+        for (const s of await db.all('sessions')) await db.del('sessions', s.id);
+        const out = [];
+        for (let i = 0; i < sh.length; i++) { const d = new Date(); d.setDate(d.getDate() - i - 1); const s = { id: 'odd' + i, start: iso(d), end: null, location: ['Home', 'Gym', 'Offshore'][i % 3], status: 'done', source: 'app', entries: ex.map((e, k) => ({ exId: e.id, order: k, target: null, sets: sh[(i + k) % sh.length], note: '' })) }; out.push(s.id); await db.put('sessions', s); }
+        await db.setMeta('draft', null); return { s: out, e: ex.map(e => e.id) };
+      });
+      await q.goto('about:blank'); await q.goto(URL); await q.waitForSelector('.week'); errs.length = 0;
+      const failed = [], look = async (n, sel) => { if (!await opened(sel)) failed.push(n); };
+      for (const h of ['', 'history', 'progress', 'more', 'exercises', 'program', ...ids.s.flatMap(i => [`session/${i}`, `workout/${i}`])]) { await q.evaluate(x => { location.hash = '#/' + x; }, h); await look(h || 'home'); }
+      for (const id of ids.e) { const bad = await q.evaluate(async i => { location.hash = '#/progress'; await new Promise(r => setTimeout(r, 30)); return document.querySelector('main').innerText.includes('did not open') ? i : ''; }, id); if (bad) failed.push(bad); }
+      await q.goto('about:blank'); await q.goto(URL); await q.waitForSelector('.week'); await lift(); await look('plan', '.checkin');
+      for (const loc of ['Home', 'Gym', 'Offshore']) { await q.click(`.chip:has-text("${loc}")`); await look('plan ' + loc); if (await q.locator('[data-act=copyLast]').count()) { await q.click('[data-act=copyLast]'); await look('copy ' + loc, '.ex2'); } }
+      await q.click('[data-act=startSession]'); await look('start', '.setrow');
+      check('incomplete sets of every shape: every page opens, and a session starts', !failed.length && !errs.length, failed.concat(errs).join(' | ').slice(0, 400));
       await c.close();
     }
     section('Update keeps existing data (database v1 → v2 adds photos)');

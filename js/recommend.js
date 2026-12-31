@@ -175,7 +175,8 @@ export function recommend(ex, ctx, { sessions, runs = [], activities = [], learn
     const last = lastSummary(ex.id, sessions, ctx.start);
     return { kind: last ? 'last' : 'none', last, reasons: [] };
   }
-  const hist = historyFor(ex.id, sessions, ctx.start);
+  // A session where this exercise has no reps (a set ticked with nothing typed) says nothing about the next weight.
+  const hist = historyFor(ex.id, sessions, ctx.start).filter(h => workingSets(h.entry, ex).length);
   if (!hist.length) return { kind: 'none', reasons: ['No history yet. Start with a weight you can lift for about 10 clean reps.'] };
 
   const reasons = [];

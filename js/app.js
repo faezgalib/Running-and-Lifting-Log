@@ -22,7 +22,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v5.5';
+const APP_VERSION = 'v5.6';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -315,10 +315,17 @@ function render(fn = current?.fn, args = current?.args || [], first = false) {
   const cls = [FR ? 'fresh' : '', first ? 'page' : '', ui.sheetIn ? 'sheetin' : ''].filter(Boolean).join(' ');
   ui.sheetIn = false;
   // Pages with one job and one button (Plan, a new log, the summaries) have no tab bar: the button takes its place.
-  const solo = !!fn.solo?.(...args);
-  $app().className = solo ? 'solo' : '';
-  $app().innerHTML = `<main class="${cls}">${fn(...args)}</main>${solo ? '' : nav(fn.tab || '')}`;
-  if (fn.after) fn.after(...args);
+  // A page that fails says so and keeps the tab bar: the screen never stays on the page before, where every tap and Back seem dead.
+  try {
+    const solo = !!fn.solo?.(...args);
+    $app().className = solo ? 'solo' : '';
+    $app().innerHTML = `<main class="${cls}">${fn(...args)}</main>${solo ? '' : nav(fn.tab || '')}`;
+    if (fn.after) fn.after(...args);
+  } catch (e) {
+    console.error(e);
+    $app().className = '';
+    $app().innerHTML = `<main>${headSub('This page did not open', '#/', 'Your training is safe.')}<p class="muted small">${esc(e.message)} · ${APP_VERSION}</p></main>${nav('')}`;
+  }
   roll();
 }
 const rerender = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
@@ -471,11 +478,14 @@ const SYNC = {
   ended: () => { refreshLogin(); },
   changed: paintSaved,
   applied: list => {
+    const days = () => JSON.stringify([progState()?.next || 0, programNow()?.sessions.map(d => d.items.map(x => x.n))]), before = days();
     for (const { k, id, obj } of list) {
       if (k === 'meta') { if (obj) S.meta[id] = obj.value; else delete S.meta[id]; continue; }
       const i = S[k].findIndex(x => x.id === id);
       if (!obj) S[k] = S[k].filter(x => x.id !== id); else if (i >= 0) S[k][i] = obj; else S[k].push(obj);
     }
+    // The program moved on or changed on another phone: the next Plan starts from it, unless one is open right now.
+    if (draft && (draft.program || !draft.exIds?.length) && current?.fn !== routes.plan && !activeSession() && days() !== before) { draft = null; saveDraft(); }
     if (current && CALM().includes(current.fn) && !typing()) rerender();
   },
   arrive: info => {
@@ -690,8 +700,21 @@ function newDraft() {
   return { location: null, sleep: null, exIds: [] };
 }
 const saveDraft = () => setMeta('draft', draft);
+// The plan being built stays on this phone, but the program can change on another one (or in a restored backup).
+// A plan that points to a program day that is not there any more gets today's day instead.
+function checkDraft() {
+  if (!draft) return;
+  if (!Array.isArray(draft.exIds)) { draft = null; saveDraft(); return; }
+  const d = draft.program;
+  if (!d || d.free) return;
+  const g = programNow();
+  if (g?.sessions[d.day]) return;
+  if (g) fillDraftDay(g, g.today); else delete draft.program;
+  saveDraft();
+}
 
 routes.plan = function plan() {
+  checkDraft();
   if (!draft) draft = newDraft();
   const ctx = planCtx();
   const learned = learnFactors(recSessions(), S.exercises);
@@ -1904,6 +1927,7 @@ const actions = {
   newPlan: () => {
     const act = activeSession();
     if (act) { go(`#/workout/${act.id}`); return; }
+    checkDraft();
     if (!draft) { draft = newDraft(); const g = programNow(); if (g) fillDraftDay(g, g.today); saveDraft(); }
     go('#/plan');
   },

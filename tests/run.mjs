@@ -684,6 +684,20 @@ async function syncPhones(browser, cloud, URL, errors) {
   check('back online: saved by itself, exactly once', live('bodyweight') === mine.length && live('bodyweight') > n0 - 1 && raw.prepare("SELECT data FROM records WHERE kind = 'bodyweight'").all().filter(r => r.data?.includes('72.5')).length === 1);
   await two.p.goto(`${URL}#/history`); await sync(two.p);
   check('the other phone gets it', sorted(await store(two.p, 'bodyweight')) === sorted(await store(one.p, 'bodyweight')));
+  // v5.6: a plan waiting on one phone, and the program replaced on the other. Start did nothing and Back was stuck (owner, 31 Dec 2026).
+  const program = async days => { await one.p.goto(`${URL}#/program`); if (await one.p.locator('[data-act=progEdit]').count()) await one.p.click('[data-act=progEdit]'); await one.p.click(`[data-act=pf][data-k=days][data-v="${days}"]`); await one.p.locator('button.primary').last().click(); await one.p.waitForSelector('.progseg'); await sync(one.p); await sync(two.p); };
+  const start = async () => { await two.p.click('[data-act=newPlan]'); await two.p.waitForSelector('.dayhead'); return two.p.locator('.dayhead .lead').innerText(); }, home = async () => { await two.p.goBack(); await two.p.waitForSelector('.week'); };
+  await two.p.goto('about:blank'); await two.p.goto(URL); await two.p.waitForSelector('.week'); await program(4);
+  check('a program made on one phone: Start on the other one opens it', /^Program #1/.test(await start()));
+  await two.p.click('[data-act=openDaySheet]'); await two.p.click('.sheet [data-act=pickDay][data-i="3"]'); await two.p.waitForFunction(() => /^Program #4/.test(document.querySelector('.dayhead .lead')?.textContent)); await home();
+  await program(2);
+  check('replaced on the other phone by one with fewer days: Start opens the new program', /^Program #1/.test(await start()) && await two.p.locator('.ex2').count() >= 4); await home();
+  await two.p.evaluate(() => import('./js/db.js').then(m => m.db.setMeta('draft', { location: 'Home', sleep: 7, exIds: [], program: { day: 5, dayIds: [] } }))); await two.p.reload(); await two.p.waitForSelector('.week');
+  check('a saved plan for a day that is not there: today\'s day instead, and Back works', /^Program #1/.test(await start()) && await two.p.locator('.ex2').count() >= 4); await home();
+  const bad = await two.c.newPage(); await bad.goto(URL); await bad.waitForSelector('.week'); await bad.evaluate(() => { window.__m = Array.prototype.sort; Array.prototype.sort = () => { throw new Error('made up'); }; document.querySelector('[data-act=newPlan]').click(); Array.prototype.sort = window.__m; });
+  const said = await bad.locator('main').innerText(); await bad.goBack(); await bad.waitForSelector('.week');
+  check('a page that fails says so, with the tabs, and Back leaves it', /This page did not open/.test(said) && /made up · v/.test(said) && await bad.locator('.tabbar').count() === 1); await bad.close();
+  await one.p.goto(`${URL}#/more`); await two.p.goto(`${URL}#/history`);
   // The same run changed on both, offline: the later change wins on both.
   const put = (p, id, km) => p.evaluate(([i, k]) => import('./js/db.js').then(async m => { const o = await m.db.get('runs', i); await m.db.put('runs', { ...o, distKm: k }); }), [id, km]);
   await one.c.setOffline(true); await two.c.setOffline(true); await put(one.p, 'r1', 11); await one.p.waitForTimeout(20); await put(two.p, 'r1', 12); await two.p.evaluate(() => import('./js/db.js').then(m => m.db.del('runs', 'r2')));

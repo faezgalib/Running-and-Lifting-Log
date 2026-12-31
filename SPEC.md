@@ -184,6 +184,7 @@ A suggestion, never an obligation: without a program everything works as before;
 - **Cycle lock** (v4.3): a cycle is 6 weeks (5 training weeks + the deload week). The exercise list is built at the start of a cycle and **locked** (`program.lock` in meta), so every exercise keeps its progress history. It is rebuilt only when a new cycle starts or by Change answers; app updates with new rules take effect from the next cycle. Replace changes only that exercise (same place, next option for the same muscle). The program page and Plan show "week X of 6" (no cycle number, which read as confusing).
 - **Deload**: every 6th week, same exercises with half the sets (rounded up). Deload sessions never feed targets, personal bests or verdicts; the line after Finish says "Deload done. Lighter on purpose."
 - **Data**: the program lives in `meta` (`program`), so it is part of every backup and restore. No network calls.
+- **Program changed on another phone** (v5.6): the plan being built stays on its own phone (`draft`), the program does not. When the program changes or moves on elsewhere, a waiting plan is dropped and the next Start opens today's day; a plan that points to a program day that no longer exists gets today's day.
 
 ## Versions
 Shown at the bottom of More. v2.0 = first full release after the initial build (v1–v9). Small updates: v2.1, v2.2…; a big redesign bumps the major (v3.0 program, v4.0 design, v5.0 design).
@@ -270,6 +271,7 @@ Goal: like any normal app. Sign in, and it opens; everything is saved to the acc
 - **New phone**: "Welcome back", the number of sessions and runs, a bar. If the phone and the account both have training, the person chooses which one to keep; the other is downloaded first.
 - **People** also shows the owner when each person last used the app and their sessions and runs this month. Never what is in them. Removing a person deletes their training after 30 days; invited again before that, it is still there.
 - Sign out waits until everything is saved.
+- **A page that fails says so** (v5.6): "This page did not open" with the error in small type and the tab bar. The screen never stays on the page before, where every tap and Back seem dead.
 - **Keep words off the screen**: show the state, do not explain how the app works (owner, v5.5).
 - Privacy page: short and calm. It must stay true to what is built. It says that the owner sees usage and is technically able to open the data, and that everything is gone within 40 days (30 days, plus the 7-day history of the database).
 

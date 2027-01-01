@@ -1,7 +1,7 @@
 // Training program: builds a weekly program from 7 answers and adapts it to how the user actually trains.
 // Pure functions (no DOM) so the release tests can check every rule. Ported from the prototype that was
 // checked against every combination of answers (see SPEC.md → Training program).
-import { MUSCLE_MAP } from './muscles.js';
+import { MUSCLE_MAP, mainMuscles } from './muscles.js';
 import { classify, equipmentOf } from './seed.js';
 
 // Exercises per session to start with, by sets per exercise (60 min = 7 exercises × 2 sets, or 6 × 3).
@@ -67,12 +67,14 @@ export const MACHINES = [['Chest press', ['Chest Press (Machine)']], ['Pec deck 
   ['Hip abduction', ['Hip Abduction (Machine)']], ['Rear delt fly', ['Rear Delt Reverse Fly (Machine)']],
   ['Multi press (chest + shoulder)', ['Chest Press (Machine)', 'Seated Shoulder Press (Machine)']]];
 export const MULTI_PRESS = 'Multi press (chest + shoulder)';
-export const equipOf = n => (/pull up|chin up|hanging leg raise/i.test(n) ? 'bar' : /pushdown/i.test(n) ? 'cable' : classify(n).kind === 'core' ? classify(n).equipment : equipmentOf(n));
+// Gear the name does not tell: a dip station stands with the pull-up bar, the other two are machines.
+const GEAR = { 'Chest Dip': 'bar', 'Inverted Row': 'bar', 'Back Extension': 'machine', 'Pull Up (Assisted)': 'machine' };
+export const equipOf = n => GEAR[n] || (/pull up|chin up|hanging leg raise/i.test(n) ? 'bar' : /pushdown/i.test(n) ? 'cable' : classify(n).kind === 'core' ? classify(n).equipment : equipmentOf(n));
 export const EASY = {
-  Knees: /lunge|split squat|step up|leg extension|sumo|squat \(bodyweight\)/i,
-  'Lower back': /romanian|bent over row|squat \(barbell\)|squat \(dumbbell\)|goblet/i,
-  Shoulders: /shoulder press|arnold|bench dip|overhead triceps|skull/i,
-  Wrists: /push up|bench dip|skull crusher|barbell/i,
+  Knees: /lunge|hack squat|split squat|step up|leg extension|sumo|squat \(bodyweight\)/i,
+  'Lower back': /deadlift|back extension|bent over row|squat \(barbell\)|squat \(dumbbell\)|goblet/i,
+  Shoulders: /(shoulder|overhead) press|arnold|(bench|chest) dip|overhead triceps|skull/i,
+  Wrists: /push up|ab wheel|bench dip|skull crusher|barbell/i,
 };
 
 const baseName = n => n.replace(/\s*\(.*\)$/, '');
@@ -130,7 +132,8 @@ function build(a, { sets = 2, perSession, week = 0, reserveBack = 0, fresh = [] 
   const days = a.days, split = a.split || 'Full body', exp = a.exp || 'Over 3 years';
   const S = perSession || SLOTS_BY_SETS[sets][a.minutes], W = days * S;
   const ok = okFor(a);
-  const cands = m => NEED[m].filter(ok);
+  // The pullover trains the chest more than the lats: for lats it is used only when nothing else fits.
+  const cands = m => { const l = NEED[m].filter(ok); return m === 'lats' && l.length > 1 ? l.filter(n => n !== 'Dumbbell Pullover') : l; };
   const notes = [];
   let prio = (a.prio || []).slice(0, 2);
   if (prio.length && W < MIN_FOR_PRIORITY) {
@@ -278,7 +281,7 @@ export function paceLock(g, next) {
         if (s.items.some(y => y.n === x.n || baseName(y.n) === baseName(x.n))) continue;
         s.items.push({ ...x });
       }
-      sortItems(s.items, out.prioM || []);
+      if (!s.own) sortItems(s.items, out.prioM || []); // own = put in your own order with Up and Down
     }
   });
   out.S = next.S; out.W = out.sessions.length * next.S;
@@ -287,7 +290,8 @@ export function paceLock(g, next) {
 
 // One exercise replaced (or no longer allowed): the next allowed option for the same muscle takes its place in every
 // session that had it; the rest of the list stays. Returns { g, gone } (gone = no option left, the item is removed).
-export function replaceInLock(g, answers, name) {
+// choice: the exercise the person picked. It is used wherever that session does not already have it.
+export function replaceInLock(g, answers, name, choice = null) {
   const out = copy(g), ok = okFor(answers);
   let gone = false;
   for (const s of out.sessions) {
@@ -296,10 +300,38 @@ export function replaceInLock(g, answers, name) {
     const { m } = s.items[i];
     const names = new Set(s.items.map(x => x.n)), bases = new Set(s.items.filter((_, j) => j !== i).map(x => baseName(x.n)));
     const opts = NEED[m].filter(n => ok(n) && !names.has(n) && !bases.has(baseName(n)));
-    const n = opts.find(o => isIsolation(o) === isIsolation(name)) || opts[0];
+    const n = choice && !names.has(choice) ? choice : opts.find(o => isIsolation(o) === isIsolation(name)) || opts[0];
     if (n) s.items[i] = { m, n }; else { s.items.splice(i, 1); gone = true; }
   }
   return { g: out, gone };
+}
+
+// One exercise left out of every session that had it. A session never ends up empty: then nothing changes (null).
+export function removeFromLock(g, name) {
+  const out = copy(g);
+  for (const s of out.sessions) s.items = s.items.filter(x => x.n !== name);
+  return out.sessions.every(s => s.items.length) ? out : null;
+}
+// One step up or down in its own session.
+export function moveInLock(g, day, name, d) {
+  const out = copy(g), s = out.sessions[day], i = s ? s.items.findIndex(x => x.n === name) : -1, j = i + d;
+  if (i < 0 || j < 0 || j >= s.items.length) return g;
+  [s.items[i], s.items[j]] = [s.items[j], s.items[i]];
+  s.own = true;
+  return out;
+}
+
+// What can take the place of an exercise: the exercises in the library with the same main muscle, that fit the equipment and
+// go-easy answers when there is a program. Exercises replaced before are offered too: choosing one brings it back.
+// m: the muscle it stands for in the program, if any. taken: names that are already in the list.
+const CORE_M = ['abs', 'obliques'];
+export function optionsFor(ex, library, { answers = null, m = null, taken = [] } = {}) {
+  const ok = answers ? okFor({ ...answers, avoid: [], equip: EQUIPMENT.map(([k]) => k) }) : () => true, have = new Set([...(answers?.equip || []), 'bodyweight']);
+  const gear = e => { const g = equipOf(e.name); return g === 'bar' || GEAR[e.name] ? g : e.equipment || g; };
+  const want = new Set(m ? [m] : mainMuscles(ex)), out = new Set([ex.name, ...taken]);
+  if ([...want].some(x => CORE_M.includes(x))) CORE_M.forEach(x => want.add(x));
+  return library.filter(e => !e.archived && e.kind !== 'mobility' === (ex.kind !== 'mobility') && !out.has(e.name)
+    && mainMuscles(e).some(x => want.has(x)) && ok(e.name) && (!answers || have.has(gear(e))));
 }
 
 // Get stronger: the first two compound lifts of the program (heaviest movement patterns) use 3–6 reps.

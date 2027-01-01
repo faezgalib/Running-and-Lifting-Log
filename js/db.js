@@ -1,4 +1,6 @@
 // Minimal IndexedDB wrapper. The phone always holds the full copy; the app never waits for the internet.
+import { fits } from './util.js';
+
 const DB_NAME = 'lift-run-journey';
 const DB_VERSION = 4; // v2: photos store (one optional photo per session or run); v3: activities (bike and swim); v4: outbox and sync (saving to the account)
 export const STORES = ['exercises', 'sessions', 'runs', 'races', 'bodyweight', 'photos', 'meta', 'activities'];
@@ -25,6 +27,7 @@ function open() {
     };
     req.onsuccess = () => {
       req.result.onversionchange = () => req.result.close(); // a newer version of the app is opening: do not stand in its way
+      req.result.onclose = () => { dbPromise = null; }; // the phone closed it by itself: open it again at the next use
       resolve(req.result);
     };
     req.onerror = () => reject(req.error);
@@ -36,8 +39,8 @@ const wrap = req => new Promise((res, rej) => { req.onsuccess = () => res(req.re
 
 // Runs fn in one transaction: everything in it happens, or nothing.
 function tx(stores, mode, fn) {
-  return open().then(db => new Promise((resolve, reject) => {
-    const t = db.transaction(stores, mode);
+  const begin = () => open().then(db => db.transaction(stores, mode));
+  return begin().catch(() => { dbPromise = null; return begin(); }).then(t => new Promise((resolve, reject) => {
     let result, err;
     t.oncomplete = () => resolve(result);
     t.onabort = () => reject(err || t.error);
@@ -45,27 +48,52 @@ function tx(stores, mode, fn) {
     try { Promise.resolve(fn(t)).then(r => { result = r; }, stop); } catch (e) { stop(e); }
   }));
 }
-function note(t, store, ids) {
-  const out = t.objectStore('outbox'), now = Date.now();
+function note(t, store, ids, now = Date.now()) {
+  const out = t.objectStore('outbox');
   for (const id of ids) if (!(store === 'meta' && PHONE_ONLY.includes(id))) out.put({ id: `${store}/${id}`, k: store, r: id, t: now, n: `${now}.${Math.random()}` });
 }
 const change = (stores, fn) => tx(TRACK ? [...stores, 'outbox'] : stores, 'readwrite', fn).then(r => { if (TRACK) onChange(); return r; });
+
+// A change is on the phone only when the database says so, a moment after the screen already shows it. If the app is closed in
+// that moment (Finish, then swiped away) the change would be lost and the session open again. So each change is first written
+// down at once in localStorage, and taken away when it is saved. What is still there at the next start is saved then.
+// Photos are too big for this; they are only remembered as busy.
+const HELD = 'lrj-held';
+let held = {};
+const writeHeld = () => { try { const l = Object.values(held).filter(h => h.k !== 'photos'); if (l.length) localStorage.setItem(HELD, JSON.stringify(l)); else localStorage.removeItem(HELD); } catch (e) { /* no storage: saved a moment later, as before */ } };
+const dropHeld = () => { held = {}; writeHeld(); };
+function keep(k, id, obj) {
+  const key = `${k}/${id}`, h = held[key] = { k, id, obj, t: Date.now() };
+  writeHeld();
+  return change([k], t => { if (obj) t.objectStore(k).put(obj); else t.objectStore(k).delete(id); if (TRACK) note(t, k, [id]); })
+    .then(() => { if (held[key] === h) { delete held[key]; writeHeld(); } });
+}
+export const busy = (k, id) => `${k}/${id}` in held;
+export async function recover() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(HELD)) || []; } catch (e) { /* nothing readable */ }
+  for (const h of Array.isArray(list) ? list : []) {
+    if (!h || !STORES.includes(h.k) || !(h.obj ? h.obj.id === h.id && fits(h.k, h.obj) : typeof h.id === 'string')) continue;
+    await change([h.k], t => { if (h.obj) t.objectStore(h.k).put(h.obj); else t.objectStore(h.k).delete(h.id); if (TRACK) note(t, h.k, [h.id], h.t); });
+  }
+  dropHeld();
+}
 const read = (store, fn) => tx([store], 'readonly', t => wrap(fn(t.objectStore(store))));
 
 export const db = {
   all: store => read(store, s => s.getAll()),
   get: (store, id) => read(store, s => s.get(id)),
-  put: (store, obj) => db.putMany(store, [obj]).then(() => obj),
+  put: (store, obj) => keep(store, obj.id, obj).then(() => obj),
   putMany: (store, arr) => change([store], t => { arr.forEach(o => t.objectStore(store).put(o)); if (TRACK) note(t, store, arr.map(o => o.id)); return arr.length; }),
-  del: (store, id) => change([store], t => { t.objectStore(store).delete(id); if (TRACK) note(t, store, [id]); }),
+  del: (store, id) => keep(store, id, null),
   // Restore: replaces everything in one go. If anything fails, all of it is undone and the old data stays.
-  replaceAll: data => change(STORES, async t => {
+  replaceAll: data => (dropHeld(), change(STORES, async t => {
     for (const s of STORES) {
       const st = t.objectStore(s), rows = data[s] || [], old = TRACK ? await wrap(st.getAllKeys()) : [];
       st.clear(); rows.forEach(o => st.put(o));
       if (TRACK) note(t, s, new Set([...old, ...rows.map(o => o.id)]));
     }
-  }),
+  })),
   async getMeta(key, fallback = null) {
     const r = await db.get('meta', key);
     return r ? r.value : fallback;
@@ -111,10 +139,10 @@ export const box = {
     return done;
   }),
   // First time on this phone: the account's training replaces what is here (only the built-in exercises, unless the person chose this).
-  adopt: (data, state) => tx([...STORES, 'outbox', 'sync'], 'readwrite', t => {
+  adopt: (data, state) => (dropHeld(), tx([...STORES, 'outbox', 'sync'], 'readwrite', t => {
     for (const s of STORES) { const st = t.objectStore(s); st.clear(); (data[s] || []).forEach(o => st.put(o)); }
     t.objectStore('outbox').clear(); setState(t, state);
-  }),
+  })),
   // First time for this account: everything on the phone goes up. "gone": what the account has and this phone does not.
   sendAll: (state, gone = []) => tx([...STORES, 'outbox', 'sync'], 'readwrite', async t => {
     for (const s of STORES) note(t, s, await wrap(t.objectStore(s).getAllKeys()));
@@ -122,7 +150,7 @@ export const box = {
     setState(t, state);
   }),
   // Another person starts on an empty phone: nothing of the person before stays.
-  wipe: () => tx([...STORES, 'outbox', 'sync'], 'readwrite', t => { for (const s of [...STORES, 'outbox', 'sync']) t.objectStore(s).clear(); }),
+  wipe: () => (dropHeld(), tx([...STORES, 'outbox', 'sync'], 'readwrite', t => { for (const s of [...STORES, 'outbox', 'sync']) t.objectStore(s).clear(); })),
 };
 
 export async function requestPersistence() {

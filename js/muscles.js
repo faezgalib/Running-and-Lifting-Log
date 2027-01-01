@@ -71,11 +71,21 @@ export const MUSCLE_MAP = {
   'Single Leg Romanian Deadlift (Dumbbell)': { hams: 1, glutes: 0.5, lowback: 0.25 },
   'Lateral Lunge (Dumbbell)': { quads: 1, adductors: 0.5, glutes: 0.5 },
   'Shrug (Dumbbell)': { traps: 1, forearms: 0.25 },
-  'Dumbbell Pullover': { lats: 1, chest: 0.5 },
+  'Dumbbell Pullover': { chest: 1, lats: 0.5 }, // v5.7: EMG studies show the chest works harder than the lats
   'Chin Up': { lats: 1, biceps: 0.5, upperback: 0.5 },
   'Bench Dip': { triceps: 1, chest: 0.25, fdelt: 0.25 },
   'Hanging Leg Raise': { abs: 1, forearms: 0.25 }, 'Dead Bug': { abs: 1 }, 'Mountain Climber': { abs: 1 },
   'Tibialis Raise': { tibialis: 1 },
+  // v5.7 additions
+  'Bench Press (Barbell)': PRESS, 'Chest Dip': PRESS,
+  'Deadlift (Barbell)': { glutes: 1, lowback: 1, hams: 0.5, quads: 0.5, traps: 0.5, forearms: 0.25 },
+  'Overhead Press (Barbell)': OHP, 'Hip Thrust (Barbell)': { glutes: 1, hams: 0.5 },
+  'Bent Over Row (Barbell)': ROW, 'Seated Row (Machine)': ROW, 'Chest Supported Row (Dumbbell)': ROW, 'Inverted Row': ROW,
+  'Lat Pulldown (Machine)': { lats: 1, biceps: 0.5, upperback: 0.25 }, 'Pull Up (Assisted)': { lats: 1, biceps: 0.5, upperback: 0.5 },
+  'Hack Squat (Machine)': { quads: 1, glutes: 0.5 }, 'Step Up (Dumbbell)': LUNGE,
+  'Bicep Curl (Barbell)': CURL, 'Preacher Curl (Machine)': CURL, 'Lateral Raise (Machine)': { sdelt: 1, traps: 0.25 },
+  'Back Extension': { lowback: 1, glutes: 0.5, hams: 0.5 }, 'Nordic Hamstring Curl': { hams: 1 },
+  'Ab Wheel Rollout': { abs: 1, lats: 0.25 }, 'Cable Crunch': { abs: 1 }, 'Pallof Press': { obliques: 1, abs: 0.5 },
 };
 const MAP_LC = Object.fromEntries(Object.entries(MUSCLE_MAP).map(([k, v]) => [k.toLowerCase(), v]));
 
@@ -96,6 +106,14 @@ export function musclesOf(ex) {
   if (!ex) return null;
   if (ex.kind === 'mobility') return MOBILITY_MAP[ex.name.trim().toLowerCase()] || null;
   return MAP_LC[ex.name.trim().toLowerCase()] || GROUP_FALLBACK[ex.group] || null;
+}
+
+// The muscles an exercise trains first (the highest share; a deadlift has two). Empty when only its group is known.
+export function mainMuscles(ex) {
+  const m = ex && (ex.kind === 'mobility' ? MOBILITY_MAP : MAP_LC)[ex.name.trim().toLowerCase()];
+  if (!m) return [];
+  const top = Math.max(...Object.values(m));
+  return Object.keys(m).filter(k => m[k] === top);
 }
 
 /** sessions: done sessions to include. Returns { muscle: sets }. countSets(entry, ex) gives working sets. */

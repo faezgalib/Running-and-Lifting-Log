@@ -1,7 +1,8 @@
 // Exercise library defaults and name-based classification.
 import { uid } from './util.js';
 
-// format: wr = weight + reps, r = reps only, hold = seconds, dist = metres
+// format: wr = weight + reps, r = reps only, hold = seconds, dist = metres,
+//         carry = weight + distance or time (each entry uses one of the two; the last choice is kept in ex.by: 'm' | 'sec')
 // kind:   lift (gets recommendations), core, mobility (show last session only)
 
 const MOBILITY = {
@@ -38,6 +39,9 @@ const CORE = {
   'Dead Bug': { format: 'r' },
   'Mountain Climber': { format: 'r' },
   'Cable Woodchopper': { format: 'wr', perSide: true, equipment: 'cable' },
+  'Ab Wheel Rollout': { format: 'r' },
+  'Cable Crunch': { format: 'wr', equipment: 'cable' },
+  'Pallof Press': { format: 'wr', perSide: true, equipment: 'cable' },
 };
 
 const UNILATERAL = [
@@ -45,22 +49,25 @@ const UNILATERAL = [
   'Single Leg Standing Calf Raise', 'Single Leg Standing Calf Raise (Dumbbell)', 'Bulgarian Split Squat',
   'Bulgarian Split Squat (Dumbbell)', 'Lunge (Dumbbell)', 'Reverse Lunge (Dumbbell)', 'Step Up',
   'Dumbbell Row', 'Bicep Curl (Dumbbell)', 'Shoulder Press (Dumbbell)', 'Lateral Raise (Cable)',
-  'Single Arm Cable Row', 'Cable Glute Kickback', 'Single Leg Romanian Deadlift (Dumbbell)', 'Lateral Lunge (Dumbbell)',
+  'Single Arm Cable Row', 'Cable Glute Kickback', 'Single Leg Romanian Deadlift (Dumbbell)', 'Lateral Lunge (Dumbbell)', 'Step Up (Dumbbell)',
 ];
 
 // Exercises recorded as the total of two dumbbells.
 const TOTAL_LOAD = [
   'Standing Calf Raise (Dumbbell)', 'Squat (Dumbbell)', 'Lunge (Dumbbell)', 'Reverse Lunge (Dumbbell)',
   'Romanian Deadlift (Dumbbell)', 'Rear Delt Reverse Fly (Dumbbell)',
-  'Bulgarian Split Squat (Dumbbell)', 'Sumo Squat (Dumbbell)', 'Farmers Walk',
+  'Bulgarian Split Squat (Dumbbell)', 'Sumo Squat (Dumbbell)', 'Step Up (Dumbbell)', 'Farmers Walk',
 ];
 
+// Weight carried over a distance or for a time.
+const CARRY = ['Farmers Walk'];
+
 const BODYWEIGHT_LIFTS = ['Step Up', 'Squat (Bodyweight)', 'Single Leg Standing Calf Raise', 'Bulgarian Split Squat', 'Pull Up', 'Push Up',
-  'Chin Up', 'Bench Dip', 'Tibialis Raise'];
+  'Chin Up', 'Bench Dip', 'Tibialis Raise', 'Chest Dip', 'Inverted Row', 'Back Extension', 'Nordic Hamstring Curl'];
 
 // Muscle group where the name alone doesn't tell.
 const GROUP_OVERRIDE = {
-  'Face Pull (Cable)': 'back', 'Shrug (Dumbbell)': 'back', 'Dumbbell Pullover': 'back',
+  'Face Pull (Cable)': 'back', 'Shrug (Dumbbell)': 'back', 'Dumbbell Pullover': 'chest', 'Back Extension': 'back',
   'Arnold Press (Dumbbell)': 'shoulders', 'Skull Crusher (Dumbbell)': 'arms', 'Bench Dip': 'arms',
   'Hip Thrust (Dumbbell)': 'legs', 'Hip Abduction (Machine)': 'legs', 'Hip Adduction (Machine)': 'legs',
   'Cable Glute Kickback': 'legs', 'Tibialis Raise': 'legs', 'Chest Fly (Cable)': 'chest',
@@ -96,6 +103,15 @@ export const ADDED_V30 = [
 
 // Running drill added in v4.4 (mobility, reps per side).
 export const ADDED_V44 = ['Knee Drive (Band)'];
+
+// Common exercises that were still missing (v5.7). They can be picked, logged and chosen in Replace; the program does not
+// choose them by itself. The weight of an assisted pull-up is help, not load, so it is logged as reps.
+export const ADDED_V57 = [
+  'Farmers Walk', 'Bench Press (Barbell)', 'Deadlift (Barbell)', 'Overhead Press (Barbell)', 'Bent Over Row (Barbell)', 'Hip Thrust (Barbell)',
+  'Bicep Curl (Barbell)', 'Seated Row (Machine)', 'Lat Pulldown (Machine)', 'Hack Squat (Machine)', 'Pull Up (Assisted)',
+  'Preacher Curl (Machine)', 'Lateral Raise (Machine)', 'Lunge (Dumbbell)', 'Step Up (Dumbbell)', 'Chest Supported Row (Dumbbell)',
+  'Front Raise (Dumbbell)', 'Chest Dip', 'Inverted Row', 'Back Extension', 'Nordic Hamstring Curl', 'Ab Wheel Rollout', 'Cable Crunch', 'Pallof Press',
+];
 
 // Names the owner typed for an exercise that now exists under its standard name.
 export const ALIASES = { 'row cable': 'Seated Cable Row' };
@@ -143,7 +159,7 @@ export function classify(name) {
   return {
     ...base,
     equipment,
-    format: equipment === 'bodyweight' ? 'r' : 'wr',
+    format: CARRY.includes(name) ? 'carry' : equipment === 'bodyweight' ? 'r' : 'wr',
     step: defaultStep(equipment),
     load: TOTAL_LOAD.includes(name) ? 'total' : 'single',
     unilateral: UNILATERAL.includes(name),
@@ -158,7 +174,7 @@ export const STARTER = [...new Set([
   'Bench Press (Dumbbell)', 'Dumbbell Row', 'Romanian Deadlift (Dumbbell)', 'Bulgarian Split Squat (Dumbbell)',
   'Lying Leg Curl (Machine)', 'Squat (Machine)', 'Chest Fly (Machine)', 'Leg Press (Machine)',
   'Seated Shoulder Press (Machine)', 'Chest Press (Machine)', 'Lateral Raise (Cable)',
-  ...ADDED_V24, ...ADDED_V213, ...ADDED_V30, ...ADDED_V44,
+  ...ADDED_V24, ...ADDED_V213, ...ADDED_V30, ...ADDED_V44, ...ADDED_V57,
 ])];
 
 // Effective weight step for a recommendation (doubles when load is the total of 2 dumbbells).

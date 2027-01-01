@@ -1,18 +1,18 @@
-import { db, box, STORES, requestPersistence } from './db.js';
+import { recover, busy, db, box, STORES, requestPersistence } from './db.js';
 import {
   uid, esc, checkBackup, isoDate, isoDateTime, parseLocal, fmtDate, fmtShort, fmtTime, fmtDur, parseDur, parseRest, fmtPace,
   num, fmtKg, e1rm, daysBetween, downloadFile, toCSV,
 } from './util.js';
-import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44, ALIASES } from './seed.js';
-import { recommend, learnFactors, repsOf, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, bestBefore, pbSets, runVerdict, targetHits } from './recommend.js';
+import { classify, STARTER, GROUPS, defaultStep, effStep, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44, ADDED_V57, ALIASES } from './seed.js';
+import { recommend, learnFactors, repsOf, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, bestBefore, pbSets, runVerdict, targetHits, isCarry, carryText, unitsOf } from './recommend.js';
 import { convertHevy } from './hevy.js';
 import { lineChart, compareChart, chartTap } from './charts.js';
-import { muscleVolume, muscleFigure, shadeLegend, musclesOf, MUSCLE_NAMES } from './muscles.js';
+import { muscleVolume, muscleFigure, shadeLegend, musclesOf, mainMuscles, MUSCLE_NAMES } from './muscles.js';
 import { searchExercises } from './search.js';
 import { overview, cumulative, compareFrom, countedSets, GROUPS_SHOWN, whereLabel } from './overview.js';
 import {
   generate as genProgram, PRIORITIES, EQUIPMENT, MACHINES, SPLIT_OPTIONS, defaultSplit, SLOTS_BY_SETS, NAME as MUSCLE_LABEL,
-  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock, MULTI_PRESS,
+  programWeek, isDeloadWeek, deloadSets, setsHabit, adaptPace, skippedTwice, strengthLifts, cycleOf, CYCLE_WEEKS, paceLock, replaceInLock, removeFromLock, moveInLock, optionsFor, MULTI_PRESS,
 } from './program.js';
 import { CLOUD, getAccount, setAccount, checkLogin, signOut, people, samePerson } from './cloud.js';
 import { startSync, syncNow, saved, isFilled } from './sync.js';
@@ -22,7 +22,7 @@ const S = { exercises: [], sessions: [], runs: [], races: [], bodyweight: [], me
 let draft = null;          // plan being built
 let ui = { paceView: 'outdoor', histFilter: 'all', progEx: null, progMetric: 'top', openWhy: {}, hevy: null, picker: null };
 // Shown in More. Major.minor: big redesigns bump the major (v3.0), everything else the minor (v2.1, v2.2…).
-const APP_VERSION = 'v5.6.1';
+const APP_VERSION = 'v5.7';
 let swReg = null; // service worker registration, used by More → Check for updates
 const LOCS = ['Home', 'Gym', 'Offshore'];
 const SLEEP = [[4, '≤4'], [5, '5'], [6, '6'], [7, '7'], [8, '8+']];
@@ -86,8 +86,14 @@ async function upkeepExercises() {
   }
   // The id comes from the name, so two phones of one account that both add it end up with one exercise, not two.
   const added = n => { const e = classify(n), id = `std-${n.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`; return exById(id) ? e : { ...e, id }; };
-  const missing = [...ADDED_V24, ...ADDED_V213, ...ADDED_V30, ...ADDED_V44].filter(n => !byName(n)).map(added);
+  const missing = [...ADDED_V24, ...ADDED_V213, ...ADDED_V30, ...ADDED_V44, ...ADDED_V57].filter(n => !byName(n)).map(added);
   if (missing.length) { S.exercises.push(...missing); await db.putMany('exercises', missing); }
+  // v5.7: an older Farmers Walk (made by hand or by a Hevy import) was weight + reps. Without any reps logged it becomes a carry.
+  const walk = byName('Farmers Walk');
+  if (walk?.format === 'wr') {
+    const sets = S.sessions.flatMap(s => s.entries.filter(e => e.exId === walk.id).flatMap(e => e.sets));
+    if (!sets.some(x => x.r > 0 || x.rR > 0 || x.rL > 0)) { Object.assign(walk, { format: 'carry', unilateral: false, perSide: false, by: sets.some(x => x.sec > 0) && !sets.some(x => x.m > 0) ? 'sec' : 'm' }); await db.put('exercises', walk); }
+  }
   // v2.13: gym machines and cables go up 5 kg, Smith 10 kg. Fix the old 2.5 kg step and names the old rules misread
   // ("Machine" contains "chin" → back; "(Smith Machine)" → dumbbell). Id, sets and rep range stay.
   for (const e of S.exercises) {
@@ -104,13 +110,19 @@ const save = (store, obj) => {
   const arr = S[store];
   const i = arr.findIndex(x => x.id === obj.id);
   if (i >= 0) arr[i] = obj; else arr.push(obj);
-  return db.put(store, obj);
+  const p = db.put(store, obj);
+  return store === 'photos' ? p : p.catch(notSaved);
 };
-const remove = (store, id) => { S[store] = S[store].filter(x => x.id !== id); return db.del(store, id); };
-const setMeta = (k, v) => { S.meta[k] = v; return db.setMeta(k, v); };
+const remove = (store, id) => { S[store] = S[store].filter(x => x.id !== id); return db.del(store, id).catch(notSaved); };
+const setMeta = (k, v) => { S.meta[k] = v; return db.setMeta(k, v).catch(notSaved); };
+// The phone refused the change. It is still written down (js/db.js) and is saved when the app starts again.
+const notSaved = e => { console.warn('save', e?.message); toast('Not saved yet. Close the app and open it again.'); };
 
 let saveTimer;
 let saveNow = null;
+// Leaving the app: a number typed just now is saved at once.
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow?.(); });
+window.addEventListener('pagehide', () => saveNow?.());
 const saveSoon = (store, obj) => { clearTimeout(saveTimer); saveNow = () => { clearTimeout(saveTimer); saveNow = null; save(store, obj); }; saveTimer = setTimeout(saveNow, 300); };
 
 function toast(msg) {
@@ -211,6 +223,7 @@ function fmtSet(s, ex) {
   let out;
   if (ex.format === 'hold') out = (sides(ex) && side(s.secL, s.secR, 's')) || `${esc(s.sec ?? '–')}s`;
   else if (ex.format === 'dist') out = `${esc(s.m ?? '–')} m`;
+  else if (isCarry(ex)) out = `${s.w != null ? `${fmtKg(s.w)} kg × ` : ''}${esc(carryText(s))}`;
   else {
     const reps = (sides(ex) && side(s.rL, s.rR, '')) || `${esc(s.r ?? '–')}`;
     out = ex.format === 'wr' && s.w != null ? `${fmtKg(s.w)} × ${reps}` : `${reps} reps`;
@@ -297,8 +310,9 @@ function route() {
   if (path !== 'races') ui.raceEdit = null;
   if (path !== 'people') ui.people = null;
   if (path !== 'program') { ui.progForm = null; ui.progMachines = false; ui.progDay = null; }
+  ui.progOpen = null; ui.planOpen = null;
   if (path !== 'session' || args[0] !== ui.justFinished) ui.justFinished = null; // the "You nailed it" line shows once, right after Finish
-  ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; ui.homeDay = null; ui.wkSel = null; ui.mview = null;
+  ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; ui.swap = null; ui.homeDay = null; ui.wkSel = null; ui.mview = null;
   render(fn, args, restoreY == null);
   window.scrollTo(0, restoreY != null ? restoreY : 0);
   restoreY = null;
@@ -362,16 +376,16 @@ function openSheet() {
   history.pushState({ d: depth() + 1, sheet: 1 }, '', location.hash || '#/');
 }
 function closeSheet() {
-  ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null;
+  ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; ui.swap = null;
   if (sheetOpen) { sheetOpen = false; ignorePop++; history.back(); }
   rerender();
 }
 // Leaving the page while a sheet is open: forget the sheet; its history entry is replaced or skipped.
-function dropSheet() { if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; } }
+function dropSheet() { if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; ui.swap = null; } }
 window.addEventListener('popstate', () => {
   if (dlg) { closeDialog(); return; }
   if (ignorePop) { ignorePop--; return; }
-  if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; rerender(); return; }
+  if (sheetOpen) { sheetOpen = false; ui.picker = null; ui.hist = null; ui.photoView = null; ui.daySheet = null; ui.swap = null; rerender(); return; }
   if (pendingTab) { const h = pendingTab; pendingTab = null; history.pushState({ d: 1 }, '', h); }
   // Home always opens at the top. Pages reached by Back (e.g. the History list after a session) keep their position;
   // tabs opened from the menu are fresh entries without a saved position, so they open at the top too.
@@ -479,13 +493,17 @@ const SYNC = {
   changed: paintSaved,
   applied: list => {
     const days = () => JSON.stringify([progState()?.next || 0, programNow()?.sessions.map(d => d.items.map(x => x.n))]), before = days();
+    const here = current?.fn === routes.workout ? current.args[0] : null, open = here && activeSession()?.id === here;
     for (const { k, id, obj } of list) {
+      if (busy(k, id)) continue; // changed here a moment ago: that change is being saved right now and is the later one
       if (k === 'meta') { if (obj) S.meta[id] = obj.value; else delete S.meta[id]; continue; }
       const i = S[k].findIndex(x => x.id === id);
       if (!obj) S[k] = S[k].filter(x => x.id !== id); else if (i >= 0) S[k][i] = obj; else S[k].push(obj);
     }
     // The program moved on or changed on another phone: the next Plan starts from it, unless one is open right now.
     if (draft && (draft.program || !draft.exIds?.length) && current?.fn !== routes.plan && !activeSession() && days() !== before) { draft = null; saveDraft(); }
+    // The session on this screen was finished (or deleted) on another phone: do not leave it standing open here.
+    if (open && activeSession()?.id !== here) { goReplace(S.sessions.some(s => s.id === here) ? `#/session/${here}` : '#/'); return; }
     if (current && CALM().includes(current.fn) && !typing()) rerender();
   },
   arrive: info => {
@@ -719,17 +737,18 @@ routes.plan = function plan() {
   const ctx = planCtx();
   const learned = learnFactors(recSessions(), S.exercises);
   const lastSame = draft.location ? doneSessions().filter(s => s.location === draft.location).sort((a, b) => (a.start < b.start ? 1 : -1))[0] : null;
-  const edit = ui.planEdit && draft.exIds.length;
+  const skipped = draft.program && !draft.program.free ? skippedNow() : [];
   const list = draft.exIds.map((id, i) => {
     const ex = exById(id);
     if (!ex) return '';
     const rec = recommend(ex, { ...ctx, position: i }, { sessions: recSessions(), runs: S.runs, activities: S.activities, learned });
     const why = ui.openWhy['p' + id], t = targetParts(rec, ex), isRec = rec.kind === 'rec';
-    return `<div class="ex2">
-      <div class="h">${exName(ex)}<span class="kg">${t.kg}</span></div>
-      <div class="m"><span>${isRec ? t.reps : rec.kind === 'last' ? lastText(rec.last, ex) : firstTime(ex)}</span>${isRec ? `<button class="link" data-act="why" data-k="p${esc(id)}">${why ? 'Hide' : 'Why?'}</button>` : ''}</div>
+    const open = ui.planOpen === id, skip = skipped.includes(ex.name);
+    return `<div class="ex2" data-act="planOpen" data-id="${esc(id)}">
+      <div class="h"><button class="exname" data-act="planOpen" data-id="${esc(id)}" aria-expanded="${open}">${esc(ex.name)}</button><span class="kg">${t.kg}</span></div>
+      <div class="m"><span>${isRec ? t.reps : rec.kind === 'last' ? lastText(rec.last, ex) : firstTime(ex)}</span>${isRec ? `<button class="link" data-act="why" data-k="p${esc(id)}">${why ? 'Hide' : 'Why?'}</button>` : ''}</div>${skip ? skipLine(ex.name, open) : ''}
       ${isRec && why ? `<ul class="why">${rec.reasons.map(r => `<li>${esc(r)}</li>`).join('')}<li class="muted">${lastText({ date: rec.base.date, location: rec.base.location, sets: rec.base.sets }, ex)}</li></ul>` : ''}
-      ${edit ? `<div class="tools"><button class="icon" data-act="mv" data-i="${i}" data-d="-1" aria-label="Move up">${UP}</button><button class="icon" data-act="mv" data-i="${i}" data-d="1" aria-label="Move down">${DOWN}</button><button class="icon" data-act="rmPlan" data-i="${i}" aria-label="Remove">${XX}</button></div>` : ''}
+      ${open ? exTools({ mv: 'mv', swap: 'swapPlan', rm: 'rmPlan' }, i, draft.exIds.length) : ''}
     </div>`;
   }).join('');
   const ready = draft.location && draft.exIds.length;
@@ -739,21 +758,43 @@ routes.plan = function plan() {
     <div><p class="lbl">Where are you training?</p>${even('location', LOCS.map(l => [l, l]), draft.location)}</div>
     <div><p class="lbl">Sleep last night, hours</p>${even('sleep', SLEEP, draft.sleep)}</div>
   </section>
-  <h2>Exercises ${draft.exIds.length ? `<button class="link" data-act="tg" data-k="planEdit">${edit ? 'Done' : 'Edit'}</button>` : ''}</h2>
+  <h2>Exercises</h2>
   ${list || '<p class="muted">Add what you plan to do today, in order.</p>'}
   <div class="actions">
     <button class="btn" data-act="openPicker" data-mode="plan">Add exercise</button>
     ${lastSame && !draft.exIds.length ? `<button class="btn ghost" data-act="copyLast" data-id="${esc(lastSame.id)}">Copy last ${draft.location} session</button>` : ''}
   </div>
   <div class="sticky"><button class="btn primary wide" data-act="startSession" ${ready ? '' : 'disabled'}>${!draft.location ? 'Pick a location to start' : draft.exIds.length ? 'Start session' : 'Add an exercise to start'}</button></div>
-  ${pickerHtml()}${histHtml()}${daySheetHtml()}`;
+  ${pickerHtml()}${daySheetHtml()}${swapHtml()}`;
 };
 routes.plan.solo = () => true;
+
+// Up, Down, Replace and Remove: the same four buttons on the program page, on Plan and during a session.
+const exTools = (act, i, n, extra = '') => `<div class="tools four"><button class="btn" data-act="${act.mv}" data-i="${i}" data-d="-1" ${extra} ${i === 0 ? 'disabled' : ''}>${UP}Up</button><button class="btn" data-act="${act.mv}" data-i="${i}" data-d="1" ${extra} ${i === n - 1 ? 'disabled' : ''}>${DOWN}Down</button><button class="btn" data-act="${act.swap}" data-i="${i}" ${extra}>Replace</button><button class="btn danger" data-act="${act.rm}" data-i="${i}" ${extra}>Remove</button></div>`;
+// Left out twice in a row: one quiet line, with Replace next to it (not when the four buttons are open: they have it).
+const skipLine = (name, open) => `<div class="skip"><span>Skipped last 2 times</span>${open ? '' : `<button class="link" data-act="swapSkipped" data-n="${esc(name)}">Replace</button>`}</div>`;
+
+// The sheet with what can take the place of an exercise. ui.swap: { ex: id, scope: 'program' | 'plan' | 'session', i }
+function swapHtml() {
+  if (!ui.swap) return '';
+  const ex = exById(ui.swap.ex), g = programNow();
+  if (!ex) return '';
+  const { scope } = ui.swap;
+  if (scope === 'program' && !g) return '';
+  const sess = scope === 'session' ? S.sessions.find(s => s.id === current.args[0]) : null;
+  const days = scope === 'program' ? g.sessions.filter(d => d.items.some(x => x.n === ex.name)) : [];
+  const taken = scope === 'program' ? days.flatMap(d => d.items.map(x => x.n)) : (sess ? sess.entries.map(e => e.exId) : draft.exIds).map(id => exById(id)?.name);
+  const m = g?.sessions.flatMap(d => d.items).find(x => x.n === ex.name)?.m || null, times = {};
+  doneSessions().forEach(s => s.entries.forEach(e => { times[e.exId] = (times[e.exId] || 0) + 1; }));
+  const list = optionsFor(ex, S.exercises, { answers: g?.p.answers, m, taken }).sort((a, b) => (times[b.id] || 0) - (times[a.id] || 0) || a.name.localeCompare(b.name));
+  return `<div class="modal" data-act="closeSwap"><div class="sheet day" data-act="noop"><div class="sheethead"><b class="grow">Replace ${esc(ex.name)}</b><button class="btn small" data-act="closeSwap">Cancel</button></div>
+    <div class="sheetbody">${list.map(e => `<button class="pick" data-act="swapPick" data-id="${esc(e.id)}"><span>${esc(e.name)}</span><span class="muted small">${times[e.id] ? `Done ${times[e.id] === 1 ? 'once' : `${times[e.id]} times`}` : ''}</span></button>`).join('') || '<p class="muted">No other exercise for this muscle with your equipment.</p>'}</div></div></div>`;
+}
 
 // A target in two parts: the weight (read first) and the reps.
 // An exercise that was never logged: how to choose the first weight, in the exercise's own rep range.
 function firstTime(ex) {
-  if (ex.kind === 'mobility' || ex.format === 'hold' || ex.format === 'dist') return 'First time: just log what you do.';
+  if (ex.kind === 'mobility' || ex.format === 'hold' || ex.format === 'dist' || isCarry(ex)) return 'First time: just log what you do.';
   const lo = ex.repMin || 8, hi = ex.repMax || 12, reps = lo === hi ? lo : `${lo}–${hi}`;
   return ex.format === 'wr' ? `First time: pick a weight you can lift ${reps} times.` : `First time: aim for ${reps} clean reps.`;
 }
@@ -772,6 +813,7 @@ function planCtx() {
 }
 
 // ---------- exercise picker (modal) ----------
+const muscleLabel = ex => { const m = mainMuscles(ex)[0]; return m ? MUSCLE_NAMES[m] : ex.group.charAt(0).toUpperCase() + ex.group.slice(1); };
 function pickerHtml() {
   if (!ui.picker) return '';
   const q = (ui.picker.q || '').toLowerCase().trim();
@@ -788,7 +830,7 @@ function pickerHtml() {
   const recentIds = new Set(recent.map(e => e.id));
   const az = arr => [...arr].sort((a, b) => a.name.localeCompare(b.name));
   const byKind = k => az(list.filter(e => e.kind === k && !recentIds.has(e.id)));
-  const item = (e, why = '') => `<button class="pick ${selected.has(e.id) ? 'on' : ''}" data-act="pick" data-id="${esc(e.id)}"><span>${esc(e.name)}</span><span class="muted small">${why ? esc(why) : prog ? `${counts[e.id] || 0} sessions` : lastUsed[e.id] ? fmtShort(lastUsed[e.id]) : esc(e.group)}</span></button>`;
+  const item = (e, why = '') => `<button class="pick ${selected.has(e.id) ? 'on' : ''}" data-act="pick" data-id="${esc(e.id)}"><span>${esc(e.name)}</span><span class="muted small">${why ? esc(why) : prog ? `${counts[e.id] || 0} sessions` : lastUsed[e.id] ? fmtShort(lastUsed[e.id]) : esc(muscleLabel(e))}</span></button>`;
   const dym = suggestions.length ? `<h3 class="dym">Did you mean</h3>${suggestions.map(x => item(x.ex, x.why)).join('')}` : '';
   const block = (title, arr, cls = '') => (arr.length ? `<h3 class="${cls}">${title}</h3>${arr.map(e => item(e)).join('')}` : '');
   return `<div class="modal" data-act="closePicker"><div class="sheet" data-act="noop">
@@ -803,6 +845,7 @@ function pickerHtml() {
 }
 
 // ---------- exercise history (bottom sheet) ----------
+const heaviestText = (e, ex) => { const t = heaviestSet(e, ex); return t ? `${fmtKg(t.w)} ${unitW(ex)} × ${t.text}` : ''; };
 function histHtml() {
   if (!ui.hist) return '';
   const ex = exById(ui.hist);
@@ -815,6 +858,7 @@ function histHtml() {
   const pts = [...rows].reverse().map(({ s, e }) => {
     const b = entryBest(e, ex);
     if (!b) return null;
+    if (isCarry(ex)) return b.w ? { x: parseLocal(s.start), y: b.w, label: `<b>${esc(heaviestText(e, ex))}</b> · ${fmtShort(s.start)} · ${esc(s.location || '')}` } : null;
     const y = ex.format === 'wr' && b.w ? +e1rm(b.w, b.r).toFixed(1) : b.r;
     return { x: parseLocal(s.start), y, label: `<b>${fmtKg(+y.toFixed(1))} ${ex.format === 'wr' ? unitW(ex) : ''}</b> · ${fmtShort(s.start)} · ${esc(s.location || '')}` };
   }).filter(Boolean);
@@ -833,7 +877,7 @@ function histHtml() {
     <div class="sheetbody">${seg}`;
   if (tab === 'records') return `${head}${recordsHtml(ex)}</div></div></div>`;
   return `${head}
-      ${pts.length > 1 ? lineChart([{ name: ex.name, color: 'var(--accent)', points: pts }], { yLabel: ex.format === 'wr' ? 'est. 1RM' : 'best reps', height: 160, hint: ex.format === 'wr' ? 'Estimated 1RM' : 'Best reps' }) : ''}
+      ${pts.length > 1 ? lineChart([{ name: ex.name, color: 'var(--accent)', points: pts }], { yLabel: isCarry(ex) ? 'heaviest weight' : ex.format === 'wr' ? 'est. 1RM' : 'best reps', height: 160, hint: isCarry(ex) ? 'Heaviest weight' : ex.format === 'wr' ? 'Estimated 1RM' : 'Best reps' }) : ''}
       <h3>Last ${rows.length} session${rows.length === 1 ? '' : 's'}</h3>
       ${list || '<p class="muted">No history yet.</p>'}
       <button class="btn ghost wide" data-act="histToProgress" data-id="${esc(ex.id)}">Full chart in Progress</button>
@@ -868,6 +912,10 @@ function computeRecords(ex, sessions) {
     }
     return { type: 'weight', sides: sidesList.map(([, l]) => l), rows };
   }
+  if (isCarry(ex)) {
+    const top = (k, l, val) => { const b = best(sets.filter(st => st[k] > 0), st => st[k]); return b ? { label: l, value: val(b), date: b.date } : null; };
+    return { type: 'carry', sides: [''], rows: [top('w', 'Heaviest', b => `${fmtKg(b.w)} ${unitW(ex)}`), top('m', 'Farthest', b => `${b.m} m`), top('sec', 'Longest', b => fmtDur(b.sec))].filter(Boolean) };
+  }
   const field = ex.format === 'hold' ? 'sec' : ex.format === 'dist' ? 'm' : 'r';
   const valFor = (st, k) => (k === 'R' ? st[field + 'R'] ?? st[field] : k === 'L' ? st[field + 'L'] ?? st[field] : st[field]);
   const cells = sidesList.map(([k]) => {
@@ -888,6 +936,7 @@ function recordsHtml(ex) {
       <table class="rec ${two ? '' : 'one'}"><thead><tr><th>Reps</th>${two ? '<th>Right</th><th>Left</th>' : '<th>Best</th>'}</tr></thead>
       <tbody>${rec.rows.map(r => `<tr><td class="r">${r.reps}</td>${r.cells.map(c => cell(c, kg)).join('')}</tr>`).join('')}</tbody></table>`;
   }
+  if (rec.type === 'carry') return rec.rows.length ? `<table class="rec one"><tbody>${rec.rows.map(r => `<tr><td class="r">${r.label}</td>${cell(r, esc)}</tr>`).join('')}</tbody></table>` : '<p class="muted">No sets yet.</p>';
   if (!rec.cells.some(Boolean)) return '<p class="muted">No sets yet.</p>';
   const label = { reps: 'Most reps in one set', hold: 'Longest hold', dist: 'Farthest' }[rec.type];
   const unit = { reps: v => `${v} reps`, hold: v => fmtDur(v), dist: v => `${v} m` }[rec.type];
@@ -915,7 +964,7 @@ routes.workout = function workout(id) {
   ${rows}
   <div class="actions"><button class="btn" data-act="openPicker" data-mode="session" data-id="${esc(s.id)}">Add exercise</button></div>
   <div class="sessactions">${editing ? '' : `<button class="btn primary wide" data-act="finish" data-id="${esc(s.id)}">Finish session</button><button class="dellink" data-act="discard" data-id="${esc(s.id)}">Discard session</button>`}</div>
-  ${pickerHtml()}${histHtml()}`;
+  ${pickerHtml()}${histHtml()}${swapHtml()}`;
 };
 
 // Which exercises are open. Starts with the first unfinished one; the next opens when an exercise is complete.
@@ -969,8 +1018,13 @@ function setDefaults(s, e, si) {
     const keep = t && t.kind === 'rec' ? ['w', 'sec', 'secL', 'secR', 'm'] : KEYS;
     keep.forEach(k => { if (prev[k] != null) d[k] = prev[k]; });
   }
+  if (isCarry(ex)) delete d[carryBy(e, ex) === 'm' ? 'sec' : 'm']; // only the one that is asked for
   return d;
 }
+// A carry is logged in metres or in time: what was chosen for this entry, else what its sets hold, else the last choice.
+const carryBy = (e, ex) => e.by || (e.sets.some(x => x.m > 0) ? 'm' : e.sets.some(x => x.sec > 0) ? 'sec' : ex.by || 'm');
+// Typed time of a carry: "40" = 40 s, "130" or "1:30" = 1 min 30.
+const parseCarry = v => (/^\d{1,2}$/.test(v.trim()) ? +v.trim() || null : parseDur(v));
 
 function entryCard(s, e, ei) {
   const ex = exById(e.exId);
@@ -981,17 +1035,23 @@ function entryCard(s, e, ei) {
   const tline = t && t.kind === 'rec'
     ? `<p class="tg">${tp.kg ? `<b>${tp.kg}</b> · ` : ''}${tp.reps}<button class="link" data-act="why" data-k="w${ei}">${why ? 'Hide' : 'Why?'}</button></p>${why ? `<ul class="why">${t.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}`
     : t && t.kind === 'last' ? `<p class="tg muted">${lastText(t.last, ex)}</p>` : !t ? `<p class="tg muted">${firstTime(ex)}</p>` : '';
-  const tools = more ? `<div class="tools"><button class="btn" data-act="emv" data-i="${ei}" data-d="-1">${UP}Up</button><button class="btn" data-act="emv" data-i="${ei}" data-d="1">${DOWN}Down</button><button class="btn danger" data-act="erm" data-i="${ei}">Remove</button></div>` : '';
+  const tools = more ? exTools({ mv: 'emv', swap: 'swapEntry', rm: 'erm' }, ei, s.entries.length) : '';
+  const by = isCarry(ex) ? carryBy(e, ex) : null;
   const cols = ex.format === 'hold' ? (sides(ex) ? ['R sec', 'L sec'] : ['sec'])
     : ex.format === 'dist' ? ['m']
+    : by ? [unitW(ex), by === 'm' ? 'm' : 'min']
     : [...(ex.format === 'wr' ? [unitW(ex)] : []), ...(sides(ex) ? ['R reps', 'L reps'] : ['reps'])];
   const fields = ex.format === 'hold' ? (sides(ex) ? ['secR', 'secL'] : ['sec'])
     : ex.format === 'dist' ? ['m']
+    : by ? ['w', by]
     : [...(ex.format === 'wr' ? ['w'] : []), ...(sides(ex) ? ['rR', 'rL'] : ['r'])];
   const pbs = livePbs(s, e, ex);
   const rows = e.sets.map((st, si) => {
     const d = setDefaults(s, e, si);
-    const inputs = fields.map(f => `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-f="${f}" value="${esc(st[f])}" placeholder="${esc(d[f])}">`).join('');
+    const show = (f, v) => (by && f === 'sec' && v != null ? fmtDur(v) : v);
+    // A carry set that was logged in the other unit keeps showing what was logged.
+    const other = by === 'm' ? 'sec' : 'm', was = by && st[by] == null && st[other] > 0;
+    const inputs = fields.map(f => was && f === by ? `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-f="${other}" value="${esc(carryText(st))}">` : `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-f="${f}" value="${esc(show(f, st[f]))}" placeholder="${esc(show(f, d[f]))}">`).join('');
     const dropFields = sides(ex) ? [['w', 'kg'], ['rR', 'R reps'], ['rL', 'L reps']] : [['w', 'kg'], ['r', 'reps']];
     const drops = (st.drop || []).map((dp, di) => `<div class="setrow drop dcols${dropFields.length}"><span class="sn">↳</span>${dropFields.map(([f, ph]) => `<input inputmode="decimal" data-e="${ei}" data-s="${si}" data-d="${di}" data-f="${f}" value="${esc(dp[f])}" placeholder="${ph}">`).join('')}<button class="icon" data-act="rmDrop" data-e="${ei}" data-s="${si}" data-d="${di}" aria-label="Remove drop">${XX}</button></div>`).join('');
     const key = `${ei}:${si}`;
@@ -1002,8 +1062,8 @@ function entryCard(s, e, ei) {
   ui.justDone = ui.justDone?.startsWith(`${ei}:`) ? null : ui.justDone;
   const lastDone = [...e.sets].reverse().find(x => x.doneAt);
   const dropAt = lastDone ? e.sets.indexOf(lastDone) : 0;
-  const rir = isLift(ex) && lastDone ? `<div class="rir"><p class="lbl">Reps left in the tank, last set</p>${even(`rir:${ei}`, [[0, '0'], [1, '1'], [2, '2'], [3, '3+']], lastDone.rir)}</div>` : '';
-  return `<section class="exopen">${head}${tline}${tools}
+  const rir = isLift(ex) && !by && lastDone ? `<div class="rir"><p class="lbl">Reps left in the tank, last set</p>${even(`rir:${ei}`, [[0, '0'], [1, '1'], [2, '2'], [3, '3+']], lastDone.rir)}</div>` : '';
+  return `<section class="exopen">${head}${tline}${tools}${by ? seg(`carry:${ei}`, [['m', 'Distance'], ['sec', 'Time']], by) : ''}
     <div class="sethead cols${fields.length}"><span></span>${cols.map(c => `<span>${c}</span>`).join('')}<span></span></div>
     ${rows}
     <div class="addrow"><button class="btn" data-act="addSet" data-e="${ei}">Add set</button>${ex.format === 'wr' && e.sets.length ? `<button class="btn" data-act="addDrop" data-e="${ei}" data-s="${dropAt}">Add drop</button>` : ''}</div>
@@ -1015,14 +1075,17 @@ function entryCard(s, e, ei) {
 
 // A personal best, right where it happened. The latest one is shown large; earlier ones leave a quiet line.
 // The number rolls from the old record to the new one once, when the set is ticked.
+// What a record is counted in besides the weight: reps, or metres or time for a carry.
+const amount = (n, unit) => (unit === 'm' ? `${+n.toFixed(1)} m` : unit === 'sec' ? fmtDur(n) : plural(n, 'rep'));
 function bestHtml(b, ex, big, go) {
   const heavier = b.w > b.pw, side = sides(ex) ? ' each side' : '';
-  const gain = heavier ? `+${fmtKg(+(b.w - b.pw).toFixed(2))} kg` : `+${b.r - b.pr} rep${b.r - b.pr === 1 ? '' : 's'}`;
+  const gain = heavier ? `+${fmtKg(+(b.w - b.pw).toFixed(2))} kg` : `+${amount(b.r - b.pr, b.unit)}`;
   if (!big) return `<p class="bestq"><b>New best</b> ${gain}</p>`;
-  const [from, to] = heavier ? [b.pw, fmtKg(b.w)] : [b.pr, String(b.r)];
-  const unit = heavier ? `${unitW(ex)} × ${b.r}${side}` : `reps${side}${b.w ? ` at ${fmtKg(b.w)} ${unitW(ex)}` : ''}`;
-  const was = heavier ? `${fmtKg(b.pw)} ${unitW(ex)}` : `${b.pr} reps`;
-  return `<div class="best ${go ? 'go' : ''}" role="status"><div><div class="k ${go ? 'shine go' : ''}">New best</div><div class="v" aria-label="${to}">${go ? odo(from, to, .45) : to}<small>${unit}</small></div><div class="w">Was ${was}${b.date ? `, ${fmtShort(b.date)}` : ', earlier today'}</div></div>
+  const time = !heavier && b.unit === 'sec'; // a time does not roll
+  const [from, to] = heavier ? [b.pw, fmtKg(b.w)] : [b.pr, time ? fmtDur(b.r) : String(b.r)];
+  const unit = heavier ? `${unitW(ex)} × ${b.unit ? amount(b.r, b.unit) : b.r}${side}` : `${b.unit ? (b.unit === 'm' ? 'm' : '') : 'reps'}${side}${b.w ? ` at ${fmtKg(b.w)} ${unitW(ex)}` : ''}`;
+  const was = heavier ? `${fmtKg(b.pw)} ${unitW(ex)}` : b.unit ? amount(b.pr, b.unit) : `${b.pr} reps`;
+  return `<div class="best ${go ? 'go' : ''}" role="status"><div><div class="k ${go ? 'shine go' : ''}">New best</div><div class="v" aria-label="${to}">${go && !time ? odo(from, to, .45) : to}<small>${unit}</small></div><div class="w">Was ${was}${b.date ? `, ${fmtShort(b.date)}` : ', earlier today'}</div></div>
     <div><svg viewBox="0 0 78 44" aria-hidden="true"><g fill="var(--accent-lt)"><rect x="14" y="19" width="50" height="6" rx="3"/><rect class="pl1" x="16" y="2" width="9" height="40" rx="3.5"/><rect class="pr1" x="53" y="2" width="9" height="40" rx="3.5"/><rect class="pl2" x="5" y="9" width="8" height="26" rx="3"/><rect class="pr2" x="65" y="9" width="8" height="26" rx="3"/></g></svg><div class="g">${gain}</div></div></div>`;
 }
 
@@ -1065,17 +1128,20 @@ routes.session.solo = id => ui.justFinished === id;
 const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const photoOf = id => S.photos.find(p => p.id === id);
 const camMark = id => (photoOf(id) ? `<span class="cammark" title="Photo">${CAM}</span>` : '');
-const photoInput = id => `<input type="file" accept="image/*" data-photo-for="${esc(id)}" hidden>`;
+// Two ways in: the camera opens at once (capture), or the phone's own photo picker.
+const photoInput = (id, cam) => `<input type="file" accept="image/*" ${cam ? 'capture="environment"' : ''} data-photo-for="${esc(id)}" hidden>`;
+const GALLERY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 2.500-2.500L20 17"/><circle cx="15.500" cy="9" r="1.300"/></svg>';
+const photoButtons = (id, cls) => `<label class="${cls}">${CAM}<span>Take photo</span>${photoInput(id, true)}</label><label class="${cls}">${GALLERY}<span>Gallery</span>${photoInput(id)}</label>`;
 function photoBlock(id) {
   const p = photoOf(id);
   return p ? `<div class="moment"><button class="momentimg" data-act="viewPhoto" data-id="${esc(id)}" aria-label="Open photo"><img src="${esc(p.data)}" alt=""></button></div>`
-    : `<div class="momentadd"><label class="momentbtn">${CAM}<span>Add photo</span>${photoInput(id)}</label></div>`;
+    : `<div class="momentadd">${photoButtons(id, 'momentbtn')}</div>`;
 }
 function photoViewer() {
   const id = ui.photoView, p = id && photoOf(id);
   if (!p) return '';
   return `<div class="viewer"><button class="x" data-act="closePhoto" aria-label="Close">×</button><img src="${esc(p.data)}" alt="">
-    <div class="va"><label class="btn wide">Change photo${photoInput(id)}</label><button class="btn danger wide" data-act="removePhoto" data-id="${esc(id)}">Remove photo</button></div></div>`;
+    <div class="va">${photoButtons(id, 'btn')}<button class="btn danger" data-act="removePhoto" data-id="${esc(id)}">Remove</button></div></div>`;
 }
 // Shrink on the phone (longest side 1080 px, JPEG) so a photo is ~100–150 KB and the backup stays small.
 async function shrinkPhoto(file) {
@@ -1103,7 +1169,7 @@ const photosSize = () => S.photos.reduce((a, p) => a + Math.round((p.data.length
 const setText = (st, ex) => setsLine({ sets: [st] }, ex);
 const verdictOf = s => (s.program?.deload ? { kind: 'good', title: 'Deload done. Lighter on purpose.', bests: [] } : sessionVerdict(s, recSessions(), exById));
 // How much a record went up: "5 kg" or "1 rep".
-const pbGain = b => { const w = b.set.w || 0, pw = b.prev.set.w || 0, r = repsOf(b.set, b.ex) - repsOf(b.prev.set, b.ex); return w > pw ? `${fmtKg(+(w - pw).toFixed(2))} kg` : plural(r, 'rep'); };
+const pbGain = b => { const w = b.set.w || 0, pw = b.prev.set.w || 0, r = repsOf(b.set, b.ex) - repsOf(b.prev.set, b.ex); return w > pw ? `${fmtKg(+(w - pw).toFixed(2))} kg` : amount(r, b.unit); };
 const shortName = n => n.replace(/ \([^)]*\)$/, '');
 function ackHtml(s, dur) {
   const v0 = verdictOf(s), nb = v0.bests.length;
@@ -1124,24 +1190,25 @@ function pbList(s, v = verdictOf(s), late = 0) {
   const n = v.bests.length;
   return `<section class="pbs">${late && n > 1 ? '' : `<h2 ${late ? `class="fade" style="--d:${(late + .4).toFixed(2)}s"` : ''}>${n === 1 ? 'Personal best' : `${n} personal bests`}</h2>`}${v.bests.map((b, i) => {
     const w = b.set.w || 0, pw = b.prev.set.w || 0, r = repsOf(b.set, b.ex), pr = repsOf(b.prev.set, b.ex), heavier = w > pw;
-    const gain = heavier ? `+${fmtKg(+(w - pw).toFixed(2))} kg` : `+${r - pr} rep${r - pr === 1 ? '' : 's'}`;
-    const [from, to] = heavier ? [pw, fmtKg(w)] : [pr, String(r)];
-    const unit = heavier ? `${unitW(b.ex)} × ${esc(setText(b.set, b.ex).split(' × ')[1] || r)}` : `reps${w ? ` at ${fmtKg(w)} ${unitW(b.ex)}` : ''}`;
-    return `<div class="pb1 ${late ? 'fade' : ''}" style="--d:${(late + .5 + i * .14).toFixed(2)}s"><span class="n">${esc(b.name)}</span><span class="v" aria-label="${to}">${late ? rollNum(from, to, late + .75 + i * .14) : to}<small>${unit}</small></span><span class="g">${gain}</span><span class="w">was ${esc(setText(b.prev.set, b.ex))} · ${fmtShort(b.prev.date)}</span></div>`;
+    const gain = heavier ? `+${fmtKg(+(w - pw).toFixed(2))} kg` : `+${amount(r - pr, b.unit)}`, time = !heavier && b.unit === 'sec';
+    const [from, to] = heavier ? [pw, fmtKg(w)] : [pr, time ? fmtDur(r) : String(r)];
+    const unit = heavier ? `${unitW(b.ex)} × ${esc(setText(b.set, b.ex).split(' × ')[1] || r)}` : `${b.unit ? (b.unit === 'm' ? 'm' : '') : 'reps'}${w ? ` at ${fmtKg(w)} ${unitW(b.ex)}` : ''}`;
+    return `<div class="pb1 ${late ? 'fade' : ''}" style="--d:${(late + .5 + i * .14).toFixed(2)}s"><span class="n">${esc(b.name)}</span><span class="v" aria-label="${to}">${late && !time ? rollNum(from, to, late + .75 + i * .14) : to}<small>${unit}</small></span><span class="g">${gain}</span><span class="w">was ${esc(setText(b.prev.set, b.ex))} · ${fmtShort(b.prev.date)}</span></div>`;
   }).join('')}</section>`;
 }
 
 // Personal bests among the sets marked done: { setIndex: { w, r, pw, pr, date } } (the record it beat).
 function livePbs(s, e, ex) {
   if (!isLift(ex) || s.program?.deload) return {};
-  const prev = bestBefore(ex, recSessions(), s);
   const done = e.sets.map((st, i) => [st, i]).filter(([st]) => st.doneAt);
   const out = {};
-  let ref = prev;
-  for (const k of pbSets(done.map(([st]) => st), ex, prev)) {
-    const [st, i] = done[k], w = st.w || 0, r = repsOf(st, ex);
-    out[i] = { w, r, pw: ref.w || 0, pr: ref.r, date: ref.date };
-    ref = { w, r };
+  for (const unit of unitsOf(ex)) {
+    let ref = bestBefore(ex, recSessions(), s, unit);
+    for (const k of pbSets(done.map(([st]) => st), ex, ref, unit)) {
+      const [st, i] = done[k], w = st.w || 0, r = repsOf(st, ex);
+      out[i] = { w, r, unit, pw: ref.w || 0, pr: ref.r, date: ref.date };
+      ref = { w, r };
+    }
   }
   return out;
 }
@@ -1413,8 +1480,8 @@ routes.progress = function progress() {
     const pts = [];
     const imb = [];
     const recent = [];
-    const weighted = ex.format === 'wr' && doneSessions().some(s => { const e = s.entries.find(x => x.exId === ex.id); return e && heaviestSet(e, ex); });
-    const metric = !weighted ? 'reps' : ui.progMetric === 'e1rm' ? 'e1rm' : 'top';
+    const carry = isCarry(ex), weighted = (carry || ex.format === 'wr') && doneSessions().some(s => { const e = s.entries.find(x => x.exId === ex.id); return e && heaviestSet(e, ex); });
+    const metric = !weighted ? 'reps' : carry ? 'top' : ui.progMetric === 'e1rm' ? 'e1rm' : 'top';
     doneSessions().forEach(s => {
       const e = s.entries.find(x => x.exId === ex.id);
       if (!e) return;
@@ -1423,8 +1490,9 @@ routes.progress = function progress() {
       recent.push({ s, e });
       const top = heaviestSet(e, ex);
       let y, what;
-      if (metric === 'top' && top) { y = top.w; what = `${fmtKg(top.w)} ${unitW(ex)} × ${top.r}`; }
+      if (metric === 'top' && top) { y = top.w; what = `${fmtKg(top.w)} ${unitW(ex)} × ${esc(top.text || top.r)}`; }
       else if (metric === 'e1rm' && b.w) { y = +e1rm(b.w, b.r).toFixed(1); what = `${fmtKg(b.w)} × ${b.r} → 1RM ${fmtKg(y)}`; }
+      else if (metric === 'reps' && carry) { const n = Math.max(0, ...e.sets.map(x => x[ex.by || 'm'] || 0)); if (!n) return; y = n; what = amount(n, ex.by || 'm'); }
       else if (metric === 'reps') { y = b.r; what = `${b.w ? fmtKg(b.w) + ' × ' : ''}${b.r} reps`; }
       else return;
       pts.push({ x: parseLocal(s.start), y, label: `<b>${what}</b> · ${fmtShort(s.start)} · ${esc(s.location || '')}` });
@@ -1443,8 +1511,8 @@ routes.progress = function progress() {
     let hi = null; pts.forEach(p => { if (hi != null && p.y > hi) p.pb = true; hi = Math.max(hi ?? -Infinity, p.y); });
     const ys = pts.map(p => p.y);
     const first = pts[0], last = pts[pts.length - 1], best = ys.length ? Math.max(...ys) : null;
-    const u = metric === 'reps' ? 'reps' : unitW(ex);
-    const yl = metric === 'reps' ? 'best reps' : metric === 'e1rm' ? `est. 1RM (${unitW(ex)})` : `heaviest weight (${unitW(ex)})`;
+    const u = metric === 'reps' ? (carry ? (ex.by === 'sec' ? 'sec' : 'm') : 'reps') : unitW(ex);
+    const yl = metric === 'reps' ? (carry ? u : 'best reps') : metric === 'e1rm' ? `est. 1RM (${unitW(ex)})` : `heaviest weight (${unitW(ex)})`;
     const up = first && first.y ? Math.round((last.y / first.y - 1) * 100) : null;
     const rows = recent.slice(0, 5).map(({ s, e }) => {
       const n = workingSets(e, ex).length;
@@ -1454,8 +1522,8 @@ routes.progress = function progress() {
     const lastImb = imb.at(-1);
     exBlock = `
       <div class="phero"><span class="hero-n m">${best != null ? fmtKg(best) : '–'}<small>${u}</small></span>
-      <p class="hero-l">${metric === 'top' ? 'Heaviest so far' : metric === 'e1rm' ? 'Best estimated 1RM' : 'Most reps'}${up == null || pts.length < 2 ? '' : up > 0 ? `, <span class="up">up ${up}%</span> since ${MONTHS_FULL[first.x.getMonth()]}` : `. Last time ${fmtKg(last.y)}`}</p></div>
-      ${weighted ? segS('progMetric', [['top', 'Weight'], ['e1rm', 'Est. 1RM']], metric) : ''}
+      <p class="hero-l">${metric === 'top' ? 'Heaviest so far' : metric === 'e1rm' ? 'Best estimated 1RM' : carry ? (u === 'm' ? 'Farthest so far' : 'Longest so far') : 'Most reps'}${up == null || pts.length < 2 ? '' : up > 0 ? `, <span class="up">up ${up}%</span> since ${MONTHS_FULL[first.x.getMonth()]}` : `. Last time ${fmtKg(last.y)}`}</p></div>
+      ${weighted && !carry ? segS('progMetric', [['top', 'Weight'], ['e1rm', 'Est. 1RM']], metric) : ''}
       ${lineChart([{ name: ex.name, color: 'var(--accent)', points: pts }], { yLabel: yl, hint: last ? `Last: <b>${fmtKg(last.y)} ${u}</b> · ${fmtShort(isoDate(last.x))}` : '' })}
       ${pts.some(p => p.pb) ? '<div class="legend"><span><i class="pbring"></i>New best</span></div>' : ''}
       ${rows ? `<h2>Last ${Math.min(5, recent.length)} sessions</h2><div class="rows">${rows}</div>` : ''}
@@ -1679,11 +1747,17 @@ async function adaptProgram() {
       np = { ...np, perSession: r.perSession, lastChange: today, lock: { ...np.lock, g: paceLock(np.lock.g, next) } };
     }
   }
-  const nameOf = id => exById(id)?.name;
-  const skipped = skippedTwice(prog.map(s => ({ plannedNames: s.program.planned.map(nameOf), doneNames: did(s).map(nameOf) })))
-    .filter(n => !(p.answers.avoid || []).includes(n) && !(p.kept || []).includes(n));
-  np.suggest = skipped[0] || null;
+  delete np.suggest; delete np.kept; // before v5.7: one question at a time ("was skipped twice. Replace it?")
   if (JSON.stringify(np) !== JSON.stringify(p)) await setMeta('program', lightReps(np));
+}
+
+// Names of the program's exercises that were left out of the last 2 sessions that had them, and not done since.
+function skippedNow() {
+  const nameOf = id => exById(id)?.name, doneIn = s => s.entries.filter(e => countedSets(e, exById(e.exId) || {}) > 0).map(e => nameOf(e.exId));
+  const done = sortByStart(doneSessions()), list = s => s.program.dayIds || s.program.planned;
+  const prog = done.filter(s => s.program && !s.program.free && !s.program.deload);
+  return skippedTwice(prog.map(s => ({ plannedNames: list(s).map(nameOf), doneNames: doneIn(s) })))
+    .filter(n => { const last = prog.filter(s => list(s).some(id => nameOf(id) === n)).at(-1); return !done.some(s => s.start > last.start && doneIn(s).includes(n)); });
 }
 
 const pfDefaults = () => {
@@ -1716,7 +1790,7 @@ function programForm() {
     <label>Equipment you have</label>${pchips('equip', EQUIPMENT.map(x => x), many('equip'))}${f.equip.includes('machine') ? '<button class="link" data-act="pfMachines">Which machines?</button>' : ''}
     <label>Cardio per week</label>${pchips('cardio', ['None', '1–2', '3–4', '5+'].map(x => [x, x]), one('cardio'))}${runs ? `<p class="auto">From your logged cardio: about ${runs} a week</p>` : ''}
     <label>Anything to go easy on? <span class="opt">optional</span></label>${pchips('easy', ['Knees', 'Lower back', 'Shoulders', 'Wrists'].map(x => [x, x]), many('easy'))}<p class="hint">If something hurts, check with a professional.</p>
-    ${f.avoid?.length ? `<label>Not in your program</label><p class="hint">Exercises you replaced. Tap × to bring one back.</p><div class="chips">${f.avoid.map(n => `<button class="chip" data-act="pfUnavoid" data-v="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}
+    ${f.avoid?.length ? `<label>Not in your program</label><p class="hint">Exercises you replaced or removed. Tap × to bring one back.</p><div class="chips">${f.avoid.map(n => `<button class="chip" data-act="pfUnavoid" data-v="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}
   </section>
   <div class="actions"><button class="btn primary wide" data-act="createProgram">${progState() ? 'Update program' : 'Create program'}</button></div>`;
 }
@@ -1729,13 +1803,13 @@ routes.program = function program() {
   const show = ui.progDay != null && ui.progDay < g.sessions.length ? ui.progDay : g.today;
   const day = g.sessions[show];
   const recent = (p.changes || []).map((c, i) => ({ ...c, i })).filter(c => !c.undone && !c.fixed && daysBetween(c.date, isoDate(new Date())) < 7);
-  const sug = p.suggest ? `<div class="ur"><span>${esc(p.suggest)} was skipped twice. Replace it?</span><span class="acts"><a data-act="progReplace">Replace</a><a data-act="progKeep">Keep</a></span></div>` : '';
-  const upd = recent.length || sug ? `<section class="card upd"><b>Updated this week</b>${recent.map(c => `<div class="ur"><span>${esc(c.text)}</span><a data-act="progUndo" data-i="${c.i}">Undo</a></div>`).join('')}${sug}</section>` : '';
+  const upd = recent.length ? `<section class="card upd"><b>Updated this week</b>${recent.map(c => `<div class="ur"><span>${esc(c.text)}</span><a data-act="progUndo" data-i="${c.i}">Undo</a></div>`).join('')}</section>` : '';
   const strong = a.goal === 'Get stronger' ? Object.keys(p.prevReps || {}).map(id => exById(id)?.name).filter(Boolean) : [];
   const nSets = g.deload ? deloadSets(g.sets) : g.sets;
-  const row = x => {
-    const ex = byExName(x.n);
-    return `<button class="row" data-act="progReplaceEx" data-n="${esc(x.n)}"><div><b>${esc(x.n)}</b><span class="small">${MUSCLE_LABEL[x.m]}${g.prioM.includes(x.m) ? '<span class="pri">Priority</span>' : ''}</span></div><div class="right"><b>${nSets} sets</b><span>${ex ? `${ex.repMin}–${ex.repMax} reps` : ''}</span></div></button>`;
+  const skipped = skippedNow();
+  const row = (x, i) => {
+    const ex = byExName(x.n), open = ui.progOpen === x.n;
+    return `<div class="row ${open ? 'open' : ''}" data-act="progOpen" data-n="${esc(x.n)}"><div><button class="nm" data-act="progOpen" data-n="${esc(x.n)}" aria-expanded="${open}"><b>${esc(x.n)}</b></button><span class="small">${MUSCLE_LABEL[x.m]}${g.prioM.includes(x.m) ? ' · priority' : ''}</span>${skipped.includes(x.n) ? skipLine(x.n, open) : ''}</div><div class="right"><b>${plural(nSets, 'set')}</b><span>${!ex ? '' : isCarry(ex) ? '' : `${ex.repMin}–${ex.repMax} reps`}</span></div>${open ? exTools({ mv: 'progMv', swap: 'progSwap', rm: 'progRm' }, i, day.items.length, `data-n="${esc(x.n)}"`) : ''}</div>`;
   };
   const why = [
     `${a.days} days × ${g.S} exercises, ${g.sets} sets each — fits ${a.minutes} min. The number of exercises follows how you actually train: it changes by one when your last sessions show a clear trend, at most once a week.`,
@@ -1751,9 +1825,8 @@ routes.program = function program() {
   <div class="seg progseg">${g.sessions.map((_, i) => `<button class="${i === show ? 'on' : ''}" data-act="progDay" data-i="${i}">${g.sessions.length <= 3 ? 'Program ' : ''}#${i + 1}${i === g.today ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
   <h2>${esc(day.name)} <span class="small">${show === g.today ? 'next · ' : ''}${day.items.length} exercises</span></h2>
   <div class="list">${day.items.map(row).join('')}</div>
-  <p class="hint center">Tap an exercise to replace it.</p>
   <details class="whyp"><summary>Why this program</summary><ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>
-  <div class="sessactions"><button class="btn wide" data-act="progEdit">Change answers</button><button class="dellink" data-act="progStop">Stop program</button></div>`;
+  <div class="sessactions"><button class="btn wide" data-act="progEdit">Change answers</button><button class="dellink" data-act="progStop">Stop program</button></div>${swapHtml()}`;
 };
 routes.program.tab = 'more';
 
@@ -1772,19 +1845,37 @@ function lightReps(p) {
   return { ...p, prevReps };
 }
 
-// Leave one exercise out of the program; the next option for that muscle takes its place. Undone in Change answers.
-function replaceInProgram(n) {
-  const p = progState();
-  const answers = { ...p.answers, avoid: [...new Set([...(p.answers.avoid || []), n])] };
-  const locked = lockFor(p);
-  if (!locked.lock) return;
-  const m = locked.lock.g.sessions.flatMap(s => s.items).find(x => x.n === n)?.m;
-  const r = replaceInLock(locked.lock.g, answers, n);
-  const gone = r.gone && m && !r.g.sessions.some(s => s.items.some(x => x.m === m));
-  setMeta('program', lightReps({ ...locked, answers, suggest: p.suggest === n ? null : p.suggest, lock: { ...locked.lock, g: r.g } }));
-  if (draft?.program && !draft.program.free && !activeSession()) { draft = null; setMeta('draft', null); } // the next Plan uses the new list
-  toast(gone ? `${MUSCLE_LABEL[m]}: no other option, left out` : 'Replaced from the next session');
-  rerender();
+// Changes the locked list of this cycle. fn(g, answers) returns the new list, or null when it cannot be changed.
+// avoid: a name that is not chosen again until it is brought back (in Change answers, or by picking it in Replace).
+function editProgram(fn, { avoid = null, back = null } = {}) {
+  const p = lockFor(progState());
+  if (!p.lock) return false;
+  const answers = { ...p.answers, avoid: [...new Set([...(p.answers.avoid || []), ...(avoid ? [avoid] : [])])].filter(n => n !== back) };
+  const g = fn(p.lock.g, answers);
+  if (!g) return false;
+  setMeta('program', lightReps({ ...p, answers, lock: { ...p.lock, g } }));
+  return true;
+}
+// The next Plan uses the new list.
+const dropDraftDay = () => { if (draft?.program && !draft.program.free) { draft = null; setMeta('draft', null); } };
+// One exercise of the program replaced in every session that has it, until this cycle ends.
+function replaceInProgram(ex, choice) {
+  const day = draft?.program && !draft.program.free ? draft.program.day : null;
+  const was = programNow();
+  if (!editProgram((g, answers) => replaceInLock(g, answers, ex.name, choice.name).g, { avoid: ex.name, back: choice.name })) return;
+  // A plan that is being built keeps its place, sleep and other changes: only this exercise is swapped.
+  const now = programNow(), i = day != null ? was.sessions[day].items.findIndex(x => x.n === ex.name) : -1, id = i >= 0 ? byExName(now.sessions[day].items[i]?.n || '')?.id : null;
+  if (id) swapIn(draft, ex.id, id);
+  if (draft) saveDraft();
+  toast('Replaced in your program');
+}
+// One exercise for another in a list of ids, and in the program day it belongs to (so the day still counts as done).
+function swapIn(d, from, to) {
+  const put = a => (a || []).map(x => (x === from ? to : x));
+  if (d.exIds) d.exIds = [...new Set(put(d.exIds))];
+  if (d.dayIds) d.dayIds = put(d.dayIds);
+  if (d.planned) d.planned = put(d.planned);
+  if (d.program) swapIn(d.program, from, to);
 }
 
 // Get stronger: the two main lifts use 3–6 reps; their own ranges come back when the program stops or changes goal.
@@ -1813,8 +1904,8 @@ routes.exercise = function exercise(id) {
   <section class="form">
     <label>Name</label><input data-exf="name" value="${esc(e.name)}">
     <label>Kind</label>${opt('kind', [['lift', 'Lift'], ['core', 'Core'], ['mobility', 'Mobility']], e.kind)}
-    <label>Log as</label>${opt('format', [['wr', 'Weight + reps'], ['r', 'Reps only'], ['hold', 'Hold (sec)'], ['dist', 'Distance (m)']], e.format)}
-    <label>Left / right separately</label>${opt('unilateral', [[true, 'Yes'], [false, 'No']], !!(e.unilateral || e.perSide))}
+    <label>Log as</label>${opt('format', [['wr', 'Weight + reps'], ['r', 'Reps only'], ['hold', 'Hold (sec)'], ['dist', 'Distance (m)'], ['carry', 'Weight + distance or time']], e.format)}
+    ${isCarry(e) ? `<label>Weight entered as</label>${opt('load', [['single', 'One weight'], ['total', 'Total of 2 dumbbells']], e.load)}` : `<label>Left / right separately</label>${opt('unilateral', [[true, 'Yes'], [false, 'No']], !!(e.unilateral || e.perSide))}`}
     ${e.format === 'wr' ? `
       <label>Equipment</label>${opt('equipment', [['dumbbell', 'dumbbell'], ['barbell', 'barbell'], ['machine', 'machine'], ['cable', 'cable'], ['smith', 'smith machine'], ['bodyweight', 'bodyweight']], e.equipment)}
       ${['machine', 'cable', 'smith'].includes(e.equipment) ? `<p class="muted small">Weight step: ${esc(e.step)} kg (${e.equipment === 'smith' ? '5 kg plate each side' : 'gym stacks go up 5 kg'}).</p>` : `
@@ -1822,7 +1913,7 @@ routes.exercise = function exercise(id) {
       <label>Weight step (kg)</label>${opt('step', [[1.5, '1.5'], [2, '2'], [2.5, '2.5'], [3, '3']], e.step)}`}
       ${e.load === 'total' ? `<p class="muted small">Recommendation step = ${effStep(e)} kg total (${esc(e.step)} kg per dumbbell).</p>` : ''}` : ''}
     <label>Muscle group</label>${opt('group', GROUPS, e.group)}
-    ${e.kind === 'lift' ? `<div class="grid2"><div><label>Rep range min</label><input inputmode="numeric" data-exf="repMin" value="${esc(e.repMin)}"></div><div><label>Rep range max</label><input inputmode="numeric" data-exf="repMax" value="${esc(e.repMax)}"></div></div>` : ''}
+    ${e.kind === 'lift' && !isCarry(e) ? `<div class="grid2"><div><label>Rep range min</label><input inputmode="numeric" data-exf="repMin" value="${esc(e.repMin)}"></div><div><label>Rep range max</label><input inputmode="numeric" data-exf="repMax" value="${esc(e.repMax)}"></div></div>` : ''}
     <label>Show in picker</label>${opt('archived', [[false, 'Yes'], [true, 'Hidden']], !!e.archived)}
   </section>`;
 };
@@ -1954,6 +2045,9 @@ const actions = {
       const e = s.entries[ei], ex = exById(e.exId);
       if (v === 'custom') ui.restCustom = ui.restCustom === ei ? null : ei;
       else { e.rest = +v; e.restFrom = 'chosen'; ex.rest = +v; ui.restCustom = null; save('exercises', ex); save('sessions', s); }
+    } else if (name.startsWith('carry:')) {
+      const s = S.sessions.find(x => x.id === current.args[0]), e = s.entries[+name.split(':')[1]], ex = exById(e.exId);
+      e.by = ex.by = v; save('exercises', ex); save('sessions', s); // numbers already typed stay in their set
     } else if (name.startsWith('sloc:')) {
       const s = S.sessions.find(x => x.id === name.split(':')[1]);
       s.location = v; save('sessions', s); toast('Location updated');
@@ -2049,7 +2143,7 @@ const actions = {
     toast(old ? `Program updated · ${weekLabel(programNow()).replace(' · deload', '')} continues` : 'Program created');
     rerender(); window.scrollTo(0, 0);
   },
-  progDay: el => { ui.progDay = +el.dataset.i; rerender(); },
+  progDay: el => { ui.progDay = +el.dataset.i; ui.progOpen = null; rerender(); },
   progEdit: () => { ui.progForm = { ...pfDefaults(), ...progState().answers, runsPerWeek: pfDefaults().runsPerWeek }; rerender(); window.scrollTo(0, 0); },
   progStop: async () => {
     if (!(await ask('Your sessions and history stay. Lift goes back to a free plan.', { title: 'Stop the program?', ok: 'Stop program', danger: true }))) return;
@@ -2066,14 +2160,28 @@ const actions = {
     } else { np.sets = c.from; delete np.lock; }
     setMeta('program', lightReps(lockFor(np))); toast('Undone'); rerender();
   },
-  progReplace: () => { const p = progState(); replaceInProgram(p.suggest); },
-  progReplaceEx: async el => {
-    const n = el.dataset.n;
-    if (!(await ask('The next option takes its place from the next session. You can bring it back in Change answers.', { title: `Replace ${n}?`, ok: 'Replace' }))) return;
-    replaceInProgram(n);
+  progOpen: el => { ui.progOpen = ui.progOpen === el.dataset.n ? null : el.dataset.n; rerender(); },
+  progMv: el => { const day = ui.progDay ?? programNow().today; if (editProgram(g => moveInLock(g, day, el.dataset.n, +el.dataset.d))) dropDraftDay(); rerender(); },
+  progSwap: el => openSwap(byExName(el.dataset.n), 'program'),
+  progRm: async el => {
+    const { n } = el.dataset;
+    if (!(await ask('It leaves every program day. You can bring it back in Change answers.', { title: `Remove ${n}?`, ok: 'Remove', danger: true }))) return;
+    if (!editProgram(g => removeFromLock(g, n), { avoid: n })) { tell('A program day needs at least one exercise. Replace it instead.'); return; }
+    dropDraftDay(); ui.progOpen = null; toast('Removed from the program'); rerender();
+  },
+  planOpen: el => { ui.planOpen = ui.planOpen === el.dataset.id ? null : el.dataset.id; rerender(); },
+  swapPlan: el => openSwap(exById(draft.exIds[+el.dataset.i]), 'plan'),
+  swapSkipped: el => openSwap(byExName(el.dataset.n), 'program'),
+  swapEntry: el => { const s = S.sessions.find(x => x.id === current.args[0]), i = +el.dataset.i; openSwap(exById(s.entries[i].exId), 'session', i); },
+  closeSwap: () => closeSheet(),
+  swapPick: el => {
+    const { ex: from, scope, i } = ui.swap, to = el.dataset.id;
+    if (scope === 'program') { replaceInProgram(exById(from), exById(to)); ui.progOpen = null; }
+    else if (scope === 'plan') { swapIn(draft, from, to); saveDraft(); ui.planOpen = null; toast('Replaced for this session'); }
+    else swapEntry(S.sessions.find(x => x.id === current.args[0]), i, to);
+    closeSheet();
   },
   pfUnavoid: el => { ui.progForm.avoid = ui.progForm.avoid.filter(x => x !== el.dataset.v); rerender(); },
-  progKeep: () => { const p = progState(); setMeta('program', { ...p, kept: [...(p.kept || []), p.suggest], suggest: null }); rerender(); },
   rmPlan: el => { draft.exIds.splice(+el.dataset.i, 1); saveDraft(); rerender(); },
   copyLast: el => {
     const s = S.sessions.find(x => x.id === el.dataset.id);
@@ -2337,19 +2445,30 @@ function backupFile(from) {
   return { name, json: JSON.stringify({ app: 'lift-run-journey', version: 1, appVersion: APP_VERSION, exportedAt: new Date().toISOString(), data }) };
 }
 
-function addEntry(s, exId) {
+function addEntry(s, exId) { s.entries.push(newEntry(s, exId, s.entries.length)); }
+function newEntry(s, exId, position) {
   const ex = exById(exId);
-  const position = s.entries.length;
   const learned = learnFactors(recSessions(), S.exercises);
   const rec = recommend(ex, { location: s.location, sleep: s.sleep, start: s.start, position }, { sessions: recSessions(), runs: S.runs, activities: S.activities, learned });
   const n = rec.kind === 'rec' ? rec.sets : rec.kind === 'last' && rec.last ? rec.last.sets.length : 2;
-  s.entries.push({ exId, order: position, target: rec.kind === 'none' ? null : rec, sets: Array.from({ length: Math.max(1, n) }, () => ({ drop: [] })), note: '', rest: ex.rest ?? DEFAULT_REST, restFrom: ex.rest != null ? 'last' : 'default' });
+  return { exId, order: position, target: rec.kind === 'none' ? null : rec, sets: Array.from({ length: Math.max(1, n) }, () => ({ drop: [] })), note: '', rest: ex.rest ?? DEFAULT_REST, restFrom: ex.rest != null ? 'last' : 'default' };
 }
+// Another exercise in place of one in a session. Sets that were already logged stay, and the new one comes right after them.
+function swapEntry(s, i, exId) {
+  const old = s.entries[i], logged = old.sets.filter(hasSet), e = newEntry(s, exId, i);
+  e.sets = Array.from({ length: Math.max(1, old.sets.length - logged.length) }, () => ({ drop: [] }));
+  if (logged.length) old.sets = logged; else if (s.program) swapIn(s.program, old.exId, exId);
+  s.entries.splice(i + (logged.length ? 1 : 0), logged.length ? 0 : 1, e);
+  s.entries.forEach((x, k) => { x.order = k; });
+  const open = openSet(s); open.delete(old); open.add(e); ui.exMore = null;
+  save('sessions', s); toast('Replaced for this session');
+}
+function openSwap(ex, scope, i = null) { if (!ex) return; ui.swap = { ex: ex.id, scope, i }; openSheet(); rerender(); }
 
 // Drop empty sets (never ticked and no values) and empty exercises.
+const hasSet = st => st.doneAt || ['w', 'r', 'rL', 'rR', 'sec', 'secL', 'secR', 'm'].some(k => st[k] != null);
 function cleanSession(s) {
-  const has = st => st.doneAt || ['w', 'r', 'rL', 'rR', 'sec', 'secL', 'secR', 'm'].some(k => st[k] != null);
-  s.entries.forEach(e => { e.sets = e.sets.filter(has); e.sets.forEach(st => { st.drop = (st.drop || []).filter(d => ['w', 'r', 'rL', 'rR'].some(k => d[k] != null)); }); });
+  s.entries.forEach(e => { e.sets = e.sets.filter(hasSet); e.sets.forEach(st => { st.drop = (st.drop || []).filter(d => ['w', 'r', 'rL', 'rR'].some(k => d[k] != null)); }); });
   s.entries = s.entries.filter(e => e.sets.length);
   s.entries.forEach((e, k) => { e.order = k; });
 }
@@ -2437,6 +2556,7 @@ document.addEventListener('input', ev => {
     }
     const st = e.sets[+el.dataset.s];
     const target = el.dataset.d != null ? st.drop[+el.dataset.d] : st;
+    if (el.dataset.f === 'sec' && isCarry(exById(e.exId))) { target.sec = parseCarry(el.value); saveSoon('sessions', s); return; }
     const v = num(el.value);
     target[el.dataset.f] = el.dataset.f === 'w' || el.dataset.f === 'm' || v == null ? v : Math.round(v);
     saveSoon('sessions', s);
@@ -2446,6 +2566,7 @@ document.addEventListener('input', ev => {
 // Show the parsed duration as h:mm:ss once the field is left, so a typo is visible right away.
 document.addEventListener('focusout', ev => {
   const el = ev.target;
+  if (el.dataset?.f === 'sec' && el.value && current?.fn === routes.workout) { const s = S.sessions.find(x => x.id === current.args[0]), e = s?.entries[+el.dataset.e]; if (e && isCarry(exById(e.exId)) && e.sets[+el.dataset.s]?.sec) el.value = fmtDur(e.sets[+el.dataset.s].sec); }
   if (el.dataset && el.dataset.run === 'durSec' && ui.runEdit) el.value = ui.runEdit.durSec ? fmtDur(ui.runEdit.durSec) : el.value;
 });
 
@@ -2453,6 +2574,7 @@ document.addEventListener('focusout', ev => {
 // ---------- boot ----------
 (async function boot() {
   try {
+    await recover();
     await load();
     requestPersistence();
     if (CLOUD) { await startLogin(); await startSync(SYNC); }

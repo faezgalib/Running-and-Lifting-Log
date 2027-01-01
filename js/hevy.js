@@ -97,6 +97,8 @@ export function convertHevy(text, periodsText, existing = []) {
       e.sets.push(set);
       stats.sets++;
     }
+    // Hevy logs a carry as weight + distance or time. One that was logged with reps stays weight + reps.
+    for (const e of entries) { const ex = existingOrNew(e.exId); if (newEx.includes(ex) && ex.format === 'carry' && e.sets.some(s => s.r > 0)) ex.format = 'wr'; }
     // "Kiri beda N" → left side N reps fewer.
     for (const e of entries) {
       const m = /kiri beda (\d+)/i.exec(e.note || '');

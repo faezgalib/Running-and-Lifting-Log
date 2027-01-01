@@ -10,9 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sampleHevyCsv, cardioHevyCsv, OFFSHORE_PERIOD } from './fixtures.mjs';
 import { convertHevy } from '../js/hevy.js';
 import { recommend, workingSets, entryBest, heaviestSet, setsLine, sessionVerdict, pbSets, runVerdict, targetHits } from '../js/recommend.js';
-import { classify, STARTER, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44 } from '../js/seed.js';
+import { classify, STARTER, ADDED_V24, ADDED_V213, ADDED_V30, ADDED_V44, ADDED_V57 } from '../js/seed.js';
 import { searchExercises, typoDistance } from '../js/search.js';
-import { musclesOf, MUSCLE_NAMES, MUSCLE_MAP } from '../js/muscles.js';
+import { musclesOf, mainMuscles, MUSCLE_NAMES, MUSCLE_MAP } from '../js/muscles.js';
 import * as PG from '../js/program.js';
 import { parseDur, fmtDur, parseRest } from '../js/util.js';
 import { muscleVolume, muscleFigure, SHADES } from '../js/muscles.js';
@@ -157,9 +157,9 @@ function unitTests() {
   const mm = x => Object.entries(musclesOf(x) || {}).filter(([, v]) => v >= 0.5).map(([k]) => MUSCLE_NAMES[k]);
   const find = q => { const r = searchExercises(lib, q, mm); return { m: r.matches.map(x => x.name), s: r.suggestions.map(x => x.ex.name), why: r.suggestions.map(x => x.why) }; };
   let f = find('bencg press');
-  check('typo "bencg press" → Did you mean Bench Press (Dumbbell)', f.m.length === 0 && f.s[0] === 'Bench Press (Dumbbell)', JSON.stringify(f));
+  check('typo "bencg press" → Did you mean Bench Press', f.m.length === 0 && f.s.slice(0, 2).includes('Bench Press (Dumbbell)') && f.s.slice(0, 2).includes('Bench Press (Barbell)'), JSON.stringify(f));
   f = find('hamstring curl');
-  check('"hamstring curl" → Lying and Seated Leg Curl (Hamstrings), not RDL', f.s.includes('Lying Leg Curl (Machine)') && f.s.includes('Seated Leg Curl (Machine)') && !f.s.some(n => /Romanian/.test(n)) && f.why.includes('Hamstrings'), JSON.stringify(f));
+  check('"hamstring curl" → Nordic, Lying and Seated Leg Curl, not RDL', ['Nordic Hamstring Curl', 'Lying Leg Curl (Machine)', 'Seated Leg Curl (Machine)'].every(n => f.m.includes(n)) && !f.m.concat(f.s).some(n => /Romanian/.test(n)), JSON.stringify(f));
   f = find('rdl');
   check('"rdl" → Romanian Deadlift as a normal result', f.m.includes('Romanian Deadlift (Dumbbell)') && f.s.length === 0, JSON.stringify(f));
   f = find('db bench');
@@ -262,6 +262,48 @@ function unitTests() {
   check('pulldowns and pull-ups stay lats 1', MUSCLE_MAP['Lat Pulldown (Cable)'].lats === 1 && MUSCLE_MAP['Pull Up'].lats === 1);
   check('19 program exercises added to the library, once each, each with its own muscle map', ADDED_V30.length === 19 && ADDED_V30.every(n => STARTER.filter(x => x === n).length === 1 && MUSCLE_MAP[n] && classify(n).kind === 'lift'));
   check('every exercise the program can choose is in the library with its own muscle map', Object.values(PG.NEED).flat().every(n => STARTER.includes(n) && MUSCLE_MAP[n]));
+
+  section('v5.7: 24 more exercises, and Replace');
+  {
+    const lib = STARTER.map(classify).map(e => ({ ...e, id: e.name })), by = n => lib.find(e => e.name === n);
+    check('24 exercises added, once each, each with its own muscle map and a main muscle', ADDED_V57.length === 24 && ADDED_V57.every(n => STARTER.filter(x => x === n).length === 1 && MUSCLE_MAP[n] && mainMuscles(by(n)).length));
+    const no = ADDED_V57.filter(n => { const e = by(n), body = ['Pull Up (Assisted)', 'Chest Dip', 'Inverted Row', 'Back Extension', 'Nordic Hamstring Curl'].includes(n);
+      const want = n === 'Farmers Walk' ? 'carry' : body || n === 'Ab Wheel Rollout' ? 'r' : 'wr'; return e.format !== want || e.kind !== (/Ab Wheel|Cable Crunch|Pallof/.test(n) ? 'core' : 'lift') || (/\(Barbell\)/.test(n) && e.equipment !== 'barbell') || (/\(Machine\)/.test(n) && e.equipment !== 'machine'); });
+    check('each is logged the right way (weight, reps only, or a carry)', !no.length, no.join(', '));
+    check('the program does not choose the new exercises by itself', !Object.values(PG.NEED).flat().some(n => ADDED_V57.includes(n)));
+    check('Dumbbell Pullover counts for chest first', MUSCLE_MAP['Dumbbell Pullover'].chest === 1 && MUSCLE_MAP['Dumbbell Pullover'].lats === 0.5 && by('Dumbbell Pullover').group === 'chest');
+    const GYM = ['dumbbell', 'barbell', 'machine', 'cable', 'smith', 'bodyweight', 'bar'], a = { days: 3, minutes: 60, prio: ['Back', 'Shoulders'], equip: GYM, avoid: [] };
+    const home = { ...a, equip: ['dumbbell', 'bodyweight'] };
+    const opt = (n, o) => PG.optionsFor(by(n), lib, o).map(e => e.name);
+    const few = Object.entries(PG.NEED).flatMap(([m, l]) => l.map(n => [m, n])).filter(([m, n]) => !opt(n, { answers: a, m }).length);
+    check('with a full gym, every exercise of the program has something to replace it with', !few.length, JSON.stringify(few));
+    check('Replace: same main muscle, only your equipment, not what is already in the day', (() => { const g = opt('Lat Pulldown (Cable)', { answers: a, m: 'lats', taken: ['Pull Up'] }), h = opt('Lat Pulldown (Cable)', { answers: home, m: 'lats' });
+      return g.includes('Lat Pulldown (Machine)') && g.includes('Pull Up (Assisted)') && !g.includes('Pull Up') && !g.includes('Lat Pulldown (Cable)') && !g.includes('Dumbbell Pullover') && !h.some(n => /Cable|Machine|Pull Up/.test(n)); })());
+    check('Replace follows "go easy on"', !opt('Leg Press (Machine)', { answers: { ...a, easy: ['Knees'] }, m: 'quads' }).includes('Hack Squat (Machine)') && opt('Leg Press (Machine)', { answers: a, m: 'quads' }).includes('Hack Squat (Machine)'));
+    check('without a program Replace still offers the same muscle', opt('Bench Press (Dumbbell)').includes('Bench Press (Barbell)') && opt('Crunch').includes('Cable Crunch'));
+    const g = PG.generate(a, { sets: 2 }), d = g.sessions.findIndex(s => s.items.some(x => x.m === 'lats')), old = g.sessions[d].items.find(x => x.m === 'lats').n;
+    const r = PG.replaceInLock(g, { ...a, avoid: [old] }, old, 'Pull Up (Assisted)').g, at = g.sessions[d].items.findIndex(x => x.n === old);
+    check('a chosen exercise takes the place of the old one, in the same spot', r.sessions[d].items[at].n === 'Pull Up (Assisted)' && r.sessions[d].items[at].m === 'lats' && !r.sessions.some(s => s.items.some(x => x.n === old)));
+    const first = g.sessions[0].items[0].n, mv = PG.moveInLock(g, 0, first, 1);
+    check('Down moves it one place, in that day only; the first cannot go up', mv.sessions[0].items[1].n === first && JSON.stringify(mv.sessions.slice(1)) === JSON.stringify(g.sessions.slice(1)) && PG.moveInLock(g, 0, first, -1) === g);
+    const rm = PG.removeFromLock(g, first), one = { ...g, sessions: [{ ...g.sessions[0], items: [g.sessions[0].items[0]] }] };
+    check('Remove takes it out of every day; the last exercise of a day stays', !rm.sessions.some(s => s.items.some(x => x.n === first)) && PG.removeFromLock(one, first) === null);
+  }
+
+  section('v5.7: Farmers Walk (weight with distance or time)');
+  {
+    const fw = { ...classify('Farmers Walk'), id: 'fw' }, S1 = (id, day, sets) => ({ id, start: `2026-11-${day}T07:00`, location: 'Gym', status: 'done', entries: [{ exId: 'fw', order: 0, sets }] });
+    const m = (w, m) => ({ w, m, doneAt: 1, drop: [] }), t = (w, sec) => ({ w, sec, doneAt: 1, drop: [] }), ex = () => fw;
+    const all = [S1('a', '01', [m(40, 30), m(40, 30)]), S1('b', '03', [t(40, 75)])];
+    check('written as 40 kg × 30 m, or 40 kg × 1:15', setsLine(all[0].entries[0], fw).includes('40 kg × 30 m') && setsLine(all[1].entries[0], fw) === '40 kg × 1:15', setsLine(all[0].entries[0], fw) + ' | ' + setsLine(all[1].entries[0], fw));
+    check('no automatic target, only the last session', recommend(fw, { location: 'Gym', sleep: 8, start: '2026-11-05T07:00', position: 0 }, { sessions: all, learned: {} }).kind === 'last' && recommend(fw, { location: 'Gym', start: '2026-11-05T07:00', position: 0 }, { sessions: [], learned: {} }).kind === 'none');
+    const v = sets => sessionVerdict(S1('c', '05', sets), all, ex).bests;
+    check('New best compares metres with metres and time with time only', v([m(40, 35)]).length === 1 && v([m(40, 60)])[0].prev.r === 30 && v([t(40, 60)]).length === 0 && v([t(40, 80)]).length === 1 && v([m(38, 90)]).length === 0, JSON.stringify(v([t(40, 60)])));
+    check('both units in one session: a best for each', v([m(44, 30), t(44, 75)]).length === 2);
+    const csv = (r, km, s) => `"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"\n"W","5 Nov 2026, 07:00","5 Nov 2026, 08:00","","Farmers Walk",,"",0,"normal",40,${r},${km},${s},\n`;
+    const h1 = convertHevy(csv('', 0.03, ''), ''), h2 = convertHevy(csv(12, '', ''), '');
+    check('from Hevy: distance stays metres; one logged with reps stays weight + reps', h1.exercises[0].format === 'carry' && Math.round(h1.sessions[0].entries[0].sets[0].m) === 30 && h2.exercises[0].format === 'wr' && h2.sessions[0].entries[0].sets[0].r === 12);
+  }
 
   section('Training program: rules hold for every choice');
   {
@@ -707,6 +749,13 @@ async function syncPhones(browser, cloud, URL, errors) {
   const said = await bad.locator('main').innerText(); await bad.goBack(); await bad.waitForSelector('.week');
   check('a page that fails says so, with the tabs, and Back leaves it', /This page did not open/.test(said) && /made up · v/.test(said) && await bad.locator('.tabbar').count() === 1); await bad.close();
   await one.p.goto(`${URL}#/more`); await two.p.goto(`${URL}#/history`);
+  // v5.7: a session finished on one phone does not stand open on the other.
+  const openS = s => put0(one.p, s); const put0 = (p, o) => p.evaluate(o => import('./js/db.js').then(m => m.db.put('sessions', o)), o);
+  { const o = { id: 'live1', start: `${day(0)}T00:01`, end: null, status: 'active', source: 'app', location: 'Gym', entries: [{ exId: backup.data.exercises[0].id, order: 0, rest: 120, sets: [{ w: 20, r: 10, doneAt: `${day(0)}T00:02`, drop: [] }, { drop: [] }] }] };
+    await openS(o); await sync(one.p); await sync(two.p); await two.p.goto(`${URL}#/workout/live1`); await two.p.waitForSelector('[data-act=finish]');
+    await openS({ ...o, status: 'done', end: `${day(0)}T00:30` }); await sync(one.p); await sync(two.p); await two.p.waitForTimeout(150);
+    check('finished on one phone: the other one leaves the open session', /#\/session\/live1$/.test(two.p.url()) && await two.p.locator('[data-act=finish]').count() === 0, two.p.url());
+    await one.p.evaluate(() => import('./js/db.js').then(m => m.db.del('sessions', 'live1'))); await sync(one.p); await sync(two.p); await two.p.goto(`${URL}#/history`); }
   // The same run changed on both, offline: the later change wins on both.
   const put = (p, id, km) => p.evaluate(([i, k]) => import('./js/db.js').then(async m => { const o = await m.db.get('runs', i); await m.db.put('runs', { ...o, distKm: k }); }), [id, km]);
   await one.c.setOffline(true); await two.c.setOffline(true); await put(one.p, 'r1', 11); await one.p.waitForTimeout(20); await put(two.p, 'r1', 12); await two.p.evaluate(() => import('./js/db.js').then(m => m.db.del('runs', 'r2')));
@@ -977,16 +1026,16 @@ async function browserTests() {
     const okCols = await p.evaluate(() => { const c = s => { const d = document.createElement('span'); d.style.color = s; document.body.appendChild(d); const v = getComputedStyle(d).color; d.remove(); return v; }; return [c('var(--accent)'), c('var(--muted)')]; });
     check('target lines are green or grey only (no red/orange)', vcols.length > 0 && vcols.every(x => okCols.includes(x)), vcols.join(','));
     section('Optional photo');
-    check('no photo: only a small "Add photo" button, no empty space', await p.locator('.momentbtn').count() === 1 && await p.locator('.moment').count() === 0);
+    check('no photo: two small buttons, Take photo and Gallery, no empty space', (await p.locator('.momentbtn').allInnerTexts()).map(t => t.trim()).join('|') === 'Take photo|Gallery' && await p.locator('.momentbtn input[capture=environment]').count() === 1 && await p.locator('.momentbtn input:not([capture])').count() === 1 && await p.locator('.moment').count() === 0);
     check('Delete is labelled "Delete session", apart from Edit sets', (await p.locator('.sessactions .dellink').innerText()) === 'Delete session' && await p.locator('.sessactions .btn').innerText() === 'Edit sets');
     const finishedId = (await where()).split('/')[2];
-    await p.setInputFiles('input[data-photo-for]', await testPhoto());
+    await p.locator('input[data-photo-for]').last().setInputFiles( await testPhoto());
     await p.waitForSelector('.moment img');
     const shot = await p.evaluate(() => { const i = document.querySelector('.moment img'); return { src: i.src.slice(0, 23), bytes: Math.round((i.src.length - i.src.indexOf(',') - 1) * 3 / 4), w: i.naturalWidth, h: i.naturalHeight }; });
     check('photo is shrunk on the phone (JPEG, ≤1080 px, small)', shot.src === 'data:image/jpeg;base64,' && Math.max(shot.w, shot.h) === 1080 && shot.bytes < 300000, JSON.stringify(shot));
-    check('with a photo: no "Add photo" button and no Change/Remove next to it', await p.locator('.momentbtn').count() === 0 && !/Change|Remove/.test(await p.locator('.moment').innerText()));
+    check('with a photo: no photo buttons and no Remove next to it', await p.locator('.momentbtn').count() === 0 && !/Take|Gallery|Remove/.test(await p.locator('.moment').innerText()));
     await p.click('.momentimg');
-    check('tap the photo → full screen with Change photo and Remove photo', await p.locator('.viewer img').count() === 1 && (await p.locator('.viewer .va').innerText()).replace(/\s+/g, ' ').trim() === 'Change photo Remove photo');
+    check('tap the photo → full screen with Take photo, Gallery and Remove', await p.locator('.viewer img').count() === 1 && (await p.locator('.viewer .va').innerText()).replace(/\s+/g, ' ').trim() === 'Take photo Gallery Remove');
     check('Back closes the photo first', (await back()).startsWith('#/session') && await p.locator('.viewer').count() === 0);
     check('Back after Finish goes Home (not to the finished session)', await back() === '#/');
     // A day with missed targets gets "Done. Every session counts." — it must look right too.
@@ -1025,14 +1074,15 @@ async function browserTests() {
     await back();
     await tab('Home'); await p.click('button[data-act=newPlan]');
     await p.click('button[data-act=openPicker]'); await p.fill('#pickq', 'bencg press');
-    check('picker shows "Did you mean" for a typo', await p.locator('h3.dym').count() === 1 && /Bench Press \(Dumbbell\)/.test(await p.locator('h3.dym ~ .pick').first().innerText()) && /separate history/.test(await p.locator('.sheetbody').innerText()));
+    check('picker shows "Did you mean" for a typo', await p.locator('h3.dym').count() === 1 && /Bench Press \(/.test(await p.locator('h3.dym ~ .pick').first().innerText()) && /separate history/.test(await p.locator('.sheetbody').innerText()));
     await p.fill('#pickq', 'romanian');
     const pickLabels = await p.locator('.pick span:last-child').allInnerTexts();
     check('picker labels are never a list number', pickLabels.length >= 2 && !pickLabels.some(t => /^\d+$/.test(t.trim())), pickLabels.join(','));
     await p.fill('#pickq', 'crunch');
     await p.locator('.pick', { hasText: /^Crunch/ }).first().click();
     await p.click('button[data-act=closePicker]');
-    await p.locator('.exname', { hasText: 'Crunch' }).first().click();
+    check('tap an exercise on Plan: Up, Down, Replace, Remove; tap again: closed', await (async () => { const n = p.locator('.exname', { hasText: 'Crunch' }).first(); await n.click(); const t = (await p.locator('.tools.four').allInnerTexts()).map(x => x.trim().split(/\s+/).join(' ')); await p.locator('.exname', { hasText: 'Crunch' }).first().click(); return t.length === 1 && t[0] === 'Up Down Replace Remove' && await p.locator('.tools').count() === 0; })());
+    await back(); await tab('History'); await p.locator('.rows a.rr[href*=session]').last().click(); await p.locator('.exname', { hasText: 'Crunch' }).first().click();
     check('reps-only exercise shows its most reps', /Most reps in one set/.test(await p.locator('.sheetbody').innerText()) && /\d+ reps/.test(await p.locator('table.rec').innerText()));
     await back(); await back();
     await tab('Progress');
@@ -1138,9 +1188,9 @@ async function browserTests() {
     check('saved run → summary with a positive line', (await where()).startsWith('#/rundone/') && ['Your longest run yet.', 'Your fastest pace yet.', 'Your longest run this month.', 'Every step matters.'].includes(runLine), runLine);
     check('run summary: distance as the big number, then time and pace, in blue', await p.locator('.runhero .hero-n').getAttribute('aria-label') === '4.00 km' && /30:00[\s\S]*7:30/.test(await p.locator('.stats').innerText()) && await p.evaluate(() => getComputedStyle(document.querySelector('[data-act=runDone]')).backgroundColor) === 'rgb(110, 168, 254)', await p.locator('.stats').innerText());
     check('run summary shows this week by day and the month', await p.locator('.weekrun .pc').count() === 7 && /^\d+(\.\d)? km this week/.test(await p.locator('.weekrun h2').innerText()) && /[A-Z][a-z]+ \d+(\.\d)? km/.test(await p.locator('.weekrun h2 .small').innerText()));
-    await p.setInputFiles('input[data-photo-for]', await testPhoto()); await p.waitForSelector('.moment img');
+    await p.locator('input[data-photo-for]').last().setInputFiles( await testPhoto()); await p.waitForSelector('.moment img');
     await p.click('.momentimg'); await p.click('.viewer [data-act=removePhoto]'); await p.waitForTimeout(200);
-    check('Remove photo (after confirm) brings back the small "Add photo"', await p.locator('.moment').count() === 0 && await p.locator('.momentbtn').count() === 1);
+    check('Remove photo (after confirm) brings back the two small buttons', await p.locator('.moment').count() === 0 && await p.locator('.momentbtn').count() === 2);
     const doneUrl = p.url();
     check('Run saved has motion (line, tiles, bars)', await p.evaluate(() => document.getAnimations().length > 0));
     await p.emulateMedia({ reducedMotion: 'reduce' }); await p.reload(); await p.waitForSelector('.runhero');
@@ -1473,7 +1523,7 @@ async function browserTests() {
       check('"Which machines?" lists the machines (Multi press included), all ticked', await q.locator('.mlist .row').count() === PG.MACHINES.length && PG.MACHINES.length === 11 && await q.locator('.mlist .ck.off').count() === 0);
       await q.click('button[data-act=pfMachines]:has-text("Done")');
       await q.click('button[data-act=createProgram]'); await q.waitForSelector('.progseg');
-      const names = await q.locator('.list .row div:first-child > b').allInnerTexts();
+      const names = await q.locator('.list .row .nm').allInnerTexts();
       check('program page: Program #1 with 7 exercises, 2 sets, reps from the exercise (8–12)', names.length === 7 && (await q.locator('.list .row .right').first().innerText()).replace(/\s+/g, ' ') === '2 sets 8–12 reps', names.join(', '));
       check('program page: priorities named, no set totals', /Priority: Back and Shoulders/.test(await q.locator('header .lead').innerText()) && await q.locator('.vol').count() === 0);
       check('program page fits the phone width', await q.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -1488,11 +1538,26 @@ async function browserTests() {
       check('compound lifts keep their own range (8–12)', rows.some(t => /Lat Pulldown \(Cable\).* 8–12 reps$/.test(t)));
       const rdl = 'Romanian Deadlift (Dumbbell)';
       check('the program has Romanian Deadlift before replacing it', rows.some(t => t.includes(rdl)));
-      await q.evaluate(() => { window.__dialogs = []; });
-      await q.click(`.list .row[data-n="${rdl}"]`).catch(async () => { await q.click('button[data-act=progDay][data-i="1"]'); await q.click(`.list .row[data-n="${rdl}"]`); });
-      await q.waitForTimeout(400);
+      // v5.7: tap an exercise → Up, Down, Replace, Remove.
+      for (let i = 0; i < 3; i++) { await q.click(`button[data-act=progDay][data-i="${i}"]`); if (await q.locator(`.list .row[data-n="${rdl}"]`).count()) break; }
+      const dayNames = () => q.locator('.list .row .nm').allInnerTexts();
+      check('program page: no buttons until an exercise is tapped, no hint line', await q.locator('.tools').count() === 0 && !/Tap an exercise/.test(await q.locator('main').innerText()));
+      const d0 = await dayNames(), at = d0.indexOf(rdl), dir = at ? 'Up' : 'Down', to = at ? at - 1 : 1;
+      await q.click(`.nm[data-n="${rdl}"]`);
+      check('the four buttons: Up, Down, Replace, Remove', (await q.locator('.tools .btn').allInnerTexts()).map(t => t.trim()).join('|') === 'Up|Down|Replace|Remove');
+      await q.click(`.tools .btn:has-text("${dir}")`); await q.waitForTimeout(150);
+      const d1 = await dayNames();
+      check('Up / Down moves it one place; the buttons stay open', d1[to] === rdl && d1[at] === d0[to] && d1.length === d0.length && await q.locator('.tools').count() === 1, d1.join(', '));
+      await q.reload(); await q.waitForSelector('.progseg'); { const ix = await q.locator('.progseg button').count(); let got = ''; for (let i = 0; i < ix; i++) { await q.click(`button[data-act=progDay][data-i="${i}"]`); const n = await dayNames(); if (n.includes(rdl)) { got = n.join(); break; } } check('the new order is kept after a reload', got === d1.join(), got); }
+      await q.click(`.nm[data-n="${rdl}"]`); await q.click('.tools .btn:has-text("Replace")');
+      const opts = await q.locator('.sheet .pick span:first-child').allInnerTexts();
+      check('Replace: a sheet with other hamstring exercises, none already in the day, no barbell (not in the equipment)', /^Replace Romanian Deadlift/.test(await q.locator('.sheethead b').innerText()) && opts.includes('Lying Leg Curl (Machine)') && !opts.includes(rdl) && !opts.some(n => d1.includes(n)) && opts.every(n => musclesOf({ name: n, kind: 'lift' }).hams), opts.join(', '));
+      await q.goBack(); await q.waitForTimeout(150);
+      check('Back closes the sheet and nothing changes', await q.locator('.modal').count() === 0 && (await dayNames()).join() === d1.join());
+      if (!await q.locator('.tools').count()) await q.click(`.nm[data-n="${rdl}"]`);
+      await q.click('.tools .btn:has-text("Replace")'); await q.click('.sheet .pick:has-text("Nordic Hamstring Curl")'); await q.waitForTimeout(300);
       rows = await allRows();
-      check('tap an exercise → "Replace …?" → it is gone and another hamstring exercise takes its place', (await q.evaluate(() => window.__dialogs.join(' '))).includes(`Replace ${rdl}?`) && !rows.some(t => t.includes(rdl)) && rows.some(t => / Hamstrings /.test(t)), rows.filter(t => /Hamstrings/.test(t)).join(' | '));
+      check('the chosen exercise takes its place in the program', rows.some(t => t.startsWith('Nordic Hamstring Curl Hamstrings')) && !rows.some(t => t.includes(rdl)) && rows.some(t => / Hamstrings /.test(t)), rows.filter(t => /Hamstrings/.test(t)).join(' | '));
       await q.click('button[data-act=progEdit]');
       check('Change answers lists it under "Not in your program"', await q.locator(`button[data-act=pfUnavoid][data-v="${rdl}"]`).count() === 1);
       await q.click(`button[data-act=pfUnavoid][data-v="${rdl}"]`);
@@ -1502,14 +1567,14 @@ async function browserTests() {
       const metaProg = fn => q.evaluate(fn => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { const st = r.result.transaction('meta', 'readwrite').objectStore('meta'); st.get('program').onsuccess = ev => { const v = ev.target.result.value; const d = new Date(); if (fn.weeksBack != null) { d.setDate(d.getDate() - 7 * fn.weeksBack); v.created = d.toISOString().slice(0, 10); } if (fn.first) v.lock.g.sessions[0].items[0].n = fn.first; if (fn.unlock) delete v.lock; st.put({ id: 'program', value: v }).onsuccess = () => res(v.lock?.cycle); }; }; }), fn);
       const lockedCycle = await metaProg({ first: 'Push Up' });
       await q.reload(); await q.waitForSelector('.progseg'); await q.click('button[data-act=progDay][data-i="0"]');
-      check('the list is locked: the stored cycle list is shown, not rebuilt', lockedCycle === 0 && (await q.locator('.list .row div:first-child > b').first().innerText()) === 'Push Up', await q.locator('.list .row div:first-child > b').first().innerText());
+      check('the list is locked: the stored cycle list is shown, not rebuilt', lockedCycle === 0 && (await q.locator('.list .row .nm').first().innerText()) === 'Push Up', await q.locator('.list .row .nm').first().innerText());
       check('header shows the week of 6, no cycle number', /week 1 of 6/.test(await q.locator('header .lead').innerText()) && !/cycle/i.test(await q.locator('header .lead').innerText()), await q.locator('header .lead').innerText());
       await metaProg({ weeksBack: 3 }); await q.reload(); await q.waitForSelector('.progseg'); await q.click('button[data-act=progDay][data-i="0"]');
-      check('week 4 of the same cycle: same list (no weekly rotation)', (await q.locator('.list .row div:first-child > b').first().innerText()) === 'Push Up' && /week 4 of 6/.test(await q.locator('header .lead').innerText()));
+      check('week 4 of the same cycle: same list (no weekly rotation)', (await q.locator('.list .row .nm').first().innerText()) === 'Push Up' && /week 4 of 6/.test(await q.locator('header .lead').innerText()));
       await metaProg({ weeksBack: 6 }); await q.goto(URL); await q.waitForSelector('.week');
       await q.goto(URL + '#/program'); await q.waitForSelector('.progseg'); await q.click('button[data-act=progDay][data-i="0"]');
       const after6 = await metaProg({});
-      check('after the deload week a new cycle builds a fresh list and locks it', after6 === 1 && (await q.locator('.list .row div:first-child > b').first().innerText()) !== 'Push Up' && /· week 1 of 6/.test(await q.locator('header .lead').innerText()), `${after6} ${await q.locator('.list .row div:first-child > b').first().innerText()}`);
+      check('after the deload week a new cycle builds a fresh list and locks it', after6 === 1 && (await q.locator('.list .row .nm').first().innerText()) !== 'Push Up' && /· week 1 of 6/.test(await q.locator('header .lead').innerText()), `${after6} ${await q.locator('.list .row .nm').first().innerText()}`);
       await metaProg({ weeksBack: 0, unlock: true }); await q.reload(); await q.waitForSelector('.progseg');
       await q.click('button[data-act=progDay][data-i="0"]');
       await q.goto(URL); await q.waitForSelector('.week');
@@ -1530,7 +1595,7 @@ async function browserTests() {
       const logFirst = async k => { for (let i = 0; i < k; i++) { const ex = await openEx(q, i); const ins = ex.locator('.setrow').nth(0).locator('input'); for (let j = 0; j < await ins.count(); j++) await ins.nth(j).fill('10'); await ex.locator('button.done').nth(0).click(); await q.waitForTimeout(150); } };
       const sessProg = () => q.evaluate(() => new Promise(res => { const r = indexedDB.open('lift-run-journey'); r.onsuccess = () => { r.result.transaction('sessions').objectStore('sessions').getAll().onsuccess = ev => res(ev.target.result.filter(s => s.status === 'done').sort((a, b) => (a.end < b.end ? 1 : -1))[0]?.program); }; }));
       // Not the program day: 3 of the 7 exercises done (the day's exercises were mostly removed) → the program waits.
-      await q.click('[data-k=planEdit]'); await q.click('button[data-act=rmPlan]'); // one removed on Plan before Start
+      await q.locator('.ex2 .exname').first().click(); await q.click('button[data-act=rmPlan]'); // one removed on Plan before Start
       await q.click('button.chip:has-text("Gym")'); await q.click('button:has-text("Start")');
       await logFirst(3);
       await q.click('button:has-text("Finish")'); await q.waitForSelector('.done1');
@@ -1597,6 +1662,106 @@ async function browserTests() {
       await q.click('button[data-act=hideOffer]');
       await q.goto(URL + '#/plan'); await q.waitForTimeout(200);
       check('"Not now" hides the offer for good', await q.locator('.offer').count() === 0);
+      await c.close();
+    }
+
+    section('v5.7: nothing is lost when the app closes');
+    {
+      const c = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), q = await c.newPage(); q.setDefaultTimeout(8000); q.on('pageerror', e => errors.push(e.message));
+      const fresh = async () => { await q.goto('about:blank'); await q.goto(URL); await q.waitForSelector('.week'); }, sess = () => q.evaluate(() => import('./js/db.js').then(m => m.db.all('sessions')));
+      await fresh(); await q.click('[data-act=newPlan]'); await q.click('.chip:has-text("Gym")'); await q.click('[data-act=openPicker]'); await q.fill('#pickq', 'Farmers Walk'); await q.locator('.sheet .pick').first().click(); if (await q.locator('.sheet').count()) await q.click('.sheethead [data-act=closePicker]');
+      check('Farmers Walk can be chosen; the first time has no target', /First time/.test(await q.locator('.ex2').innerText()));
+      await q.click('[data-act=startSession]'); await q.waitForSelector('.setrow');
+      const seg = async () => (await q.locator('.exopen .seg button').allInnerTexts()).map(t => t.trim()).join('|'), cols = async () => (await q.locator('.exopen .cols, .exopen .setcols, .exopen .sethead').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      check('logged as kg total with Distance or Time; no drop sets', await seg() === 'Distance|Time' && /kg total/.test(await q.locator('.exopen').innerText()) && !/Add drop/.test(await q.locator('.exopen').innerText()), await cols());
+      const input = (s, f) => q.locator(`.exopen input[data-s="${s}"][data-f="${f}"]`);
+      await input(0, 'w').fill('40'); await input(0, 'm').fill('30'); await q.locator('button.done').nth(0).click(); await q.waitForTimeout(100);
+      check('no question about reps left', !/Reps left in the tank/.test(await q.locator('.exopen').innerText()));
+      await q.click('.exopen .seg button:has-text("Time")'); await input(1, 'w').fill('40'); await input(1, 'sec').fill('130'); await input(1, 'sec').blur();
+      check('a set logged in metres keeps its metres on screen after switching to Time', await q.locator('.exopen input[data-s="0"]').nth(1).inputValue() === '30 m');
+      check('Time: "130" is 1:30', await input(1, 'sec').inputValue() === '1:30');
+      // A number typed and the app left at once.
+      await q.waitForTimeout(500); await input(1, 'w').fill('44'); await fresh(); await q.click('.resume'); await q.waitForSelector('.setrow');
+      check('a number typed just before the app closes is kept', await input(1, 'w').inputValue() === '44' && await q.locator('.exopen .seg .on').innerText() === 'Time');
+      // The database stands still from here on, as when the phone closes the app in the middle of saving.
+      await q.evaluate(() => { const real = IDBDatabase.prototype.transaction; IDBDatabase.prototype.transaction = function (s, m) { if (m === 'readwrite') throw new DOMException('closing', 'InvalidStateError'); return real.apply(this, arguments); }; });
+      await q.locator('button.done').nth(1).click(); await q.locator('[data-act=finish]').first().click(); await q.waitForSelector('.done1');
+      check('the phone refuses to save: the app says so', await q.waitForSelector('.toast:has-text("Not saved yet")').then(() => true, () => false));
+      check('and the session really is not in the database yet', (await sess())[0].status === 'active');
+      await fresh(); const s = (await sess())[0];
+      check('opened again: the session is finished, with its last set', s.status === 'done' && !!s.end && s.entries[0].sets.length === 2 && s.entries[0].sets[1].sec === 90 && await q.locator('.resume').count() === 0, JSON.stringify(s));
+      check('and nothing is left waiting', await q.evaluate(() => localStorage.getItem('lrj-held')) === null);
+      // A connection that the phone closed by itself is opened again.
+      await q.evaluate(() => { const real = IDBDatabase.prototype.transaction; let n = 0; IDBDatabase.prototype.transaction = function () { if (!n++) throw new DOMException('closing', 'InvalidStateError'); return real.apply(this, arguments); }; });
+      check('a closed connection is opened again, the change is saved', await q.evaluate(() => import('./js/db.js').then(async m => { await m.db.put('runs', { id: 'x1', date: '2026-12-01T06:00', distKm: 5, durSec: 1800, type: 'Easy' }); return !!(await m.db.get('runs', 'x1')); })));
+      await q.evaluate(() => { location.hash = '#/progress'; }); await q.waitForSelector('.phero');
+      check('Progress: the heaviest carry, with its distance or time', /44\s*kg/.test((await q.locator('.phero').innerText()).replace(/\s+/g, ' ')) && /44 kg total/.test(await q.locator('.chartbox').first().innerText()) && /× 1:30/.test(await q.locator('.chartbox circle[data-tip]').first().getAttribute('data-tip')), await q.locator('.chartbox').first().innerText());
+      await q.evaluate(() => { location.hash = '#/'; }); await q.waitForSelector('.week'); await q.evaluate(id => { location.hash = '#/session/' + id; }, s.id); await q.locator('.exname').first().click();
+      check('Records: Heaviest, Farthest, Longest', (await q.locator('table.rec td.r').allInnerTexts()).join('|') === 'Heaviest|Farthest|Longest');
+      await q.goBack(); await q.waitForSelector('.momentbtn');
+      const tall = Buffer.from(await q.evaluate(() => { const c = document.createElement('canvas'); c.width = 900; c.height = 2000; c.getContext('2d').fillRect(0, 0, 900, 2000); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
+      await q.locator('input[data-photo-for]').last().setInputFiles({ name: 'tall.png', mimeType: 'image/png', buffer: tall }); await q.waitForSelector('.moment img'); await q.locator('.moment img').click(); await q.waitForSelector('.viewer .va');
+      check('a tall photo in full screen: the buttons stay on the screen', await q.evaluate(() => document.querySelector('.viewer .va').getBoundingClientRect().bottom <= innerHeight + 1));
+      await c.close();
+    }
+
+    section('v5.7: Replace, skipped exercises and their reach');
+    {
+      const c = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), q = await c.newPage(); q.setDefaultTimeout(8000); q.on('pageerror', e => errors.push(e.message));
+      await q.goto(URL + '#/program'); await q.waitForSelector('.pq');
+      for (const e of ['machine', 'cable', 'smith', 'bar']) await q.click(`button[data-act=pf][data-k="equip"][data-v="${e}"]`);
+      await q.click('button[data-act=createProgram]'); await q.waitForSelector('.progseg');
+      const db = async (fn, a) => (await q.evaluateHandle(() => import('./js/db.js').then(m => m.db))).evaluate(fn, a);
+      const lock = () => db(async d => (await d.getMeta('program')).lock.g.sessions.map(s => s.items.map(x => x.n)));
+      const L0 = await lock(), [X, Y] = [L0[0][1], L0[0][3]];
+      // Two finished sessions of Program #1 without X and Y.
+      await db(async (d, { names, skip }) => {
+        const ex = await d.all('exercises'), id = n => ex.find(e => e.name === n).id, ids = names.map(id);
+        for (const i of [1, 2]) { const t = new Date(Date.now() - (9 - i * 3) * 864e5).toISOString().slice(0, 16);
+          await d.put('sessions', { id: 'p' + i, start: t, end: t, status: 'done', source: 'app', location: 'Gym', program: { day: 0, dayIds: ids, planned: ids, name: 'x' }, entries: names.filter(n => !skip.includes(n)).map((n, k) => ({ exId: id(n), order: k, note: '', sets: [{ w: 20, r: 10, rL: 10, rR: 10, doneAt: t, drop: [] }, { w: 20, r: 10, rL: 10, rR: 10, doneAt: t, drop: [] }] })) }); }
+      }, { names: L0[0], skip: [X, Y] });
+      await q.reload(); await q.waitForSelector('.progseg'); await q.click('button[data-act=progDay][data-i="0"]');
+      const row = n => q.locator(`.list .row[data-n="${n}"]`), sk = () => q.locator('.skip').count();
+      check('skipped twice: every such exercise says so, with Replace; sets and reps stay; no question box', await sk() === 2 && /Skipped last 2 times\s*Replace/.test(await row(X).innerText()) && /2 sets/.test(await row(X).innerText()) && !/Keep|skipped twice/.test(await q.locator('main').innerText()), await row(X).innerText());
+      await q.click(`.nm[data-n="${X}"]`);
+      check('opened: the word Replace is there once, in the buttons', (await row(X).innerText()).match(/Replace/g).length === 1 && /Skipped last 2 times/.test(await row(X).innerText()));
+      await q.goto(URL); await q.waitForSelector('.week'); await q.click('[data-act=newPlan]'); await q.waitForSelector('.ex2'); await q.click('.chip:has-text("Gym")');
+      const names = () => q.locator('.ex2 .exname').allInnerTexts(), card = n => q.locator('.ex2', { has: q.locator(`.exname:text-is("${n}")`) });
+      check('Plan shows the same quiet line, and no Edit', await sk() === 2 && await q.locator('h2 .link').count() === 0 && /First time|reps/.test(await card(X).innerText()), `${await sk()} ${await q.locator('h2 .link').count()} ${await card(X).allInnerTexts()}`);
+      // The four buttons on Plan: this session only.
+      const A = L0[0][0];
+      await card(A).locator('.exname').click(); await card(A).locator('.btn:has-text("Down")').click();
+      check('Plan, Down: one place lower, buttons still open', (await names())[1] === A && await q.locator('.tools').count() === 1);
+      await card(A).locator('.btn:has-text("Replace")').click(); const pick = await q.locator('.sheet .pick span:first-child').first().innerText();
+      await q.locator('.sheet .pick').first().click(); await q.waitForFunction(() => !document.querySelector('.modal'));
+      check('Plan, Replace: changed for this session, the program stays', (await names())[1] === pick && !(await names()).includes(A) && JSON.stringify(await lock()) === JSON.stringify(L0));
+      // Replace in the skipped line: the program, and this plan keeps its other changes.
+      await card(X).locator('.skip .link').click(); check('the line opens the list in one tap', /^Replace /.test(await q.locator('.sheethead b').innerText()));
+      const pick2 = await q.locator('.sheet .pick span:first-child').first().innerText(); await q.locator('.sheet .pick').first().click(); await q.waitForFunction(() => !document.querySelector('.modal'));
+      const L1 = await lock(), n1 = await names();
+      check('Replace in the skipped line changes the program and this plan; the other change stays', L1[0][1] === pick2 && !L1.flat().includes(X) && n1.includes(pick2) && !n1.includes(X) && n1.includes(pick) && n1.length === L0[0].length && await sk() === 1, n1.join(', '));
+      // In a session: Replace behind the three dots, for this session only.
+      await q.click('[data-act=startSession]'); await q.waitForSelector('.exopen');
+      const ent = () => db(async d => { const s = (await d.all('sessions')).find(s => s.status === 'active'), ex = await d.all('exercises'); return { n: s.entries.map(e => ex.find(x => x.id === e.exId).name), sets: s.entries.map(e => e.sets.length), day: s.program.dayIds.map(i => ex.find(x => x.id === i).name) }; });
+      const e0 = await ent(); await q.locator('[data-act=exMore]').first().click();
+      check('session: the three dots give the same four buttons', (await q.locator('.tools .btn').allInnerTexts()).map(t => t.trim()).join('|') === 'Up|Down|Replace|Remove');
+      await q.click('.tools .btn:has-text("Replace")'); const pick3 = await q.locator('.sheet .pick span:first-child').first().innerText(); await q.locator('.sheet .pick').first().click(); await q.waitForFunction(() => !document.querySelector('.modal')); await q.waitForTimeout(150);
+      const e1 = await ent();
+      check('session, Replace: that exercise only; the day still counts it; the program stays', e1.n[0] === pick3 && e1.n.length === e0.n.length && e1.day.includes(pick3) && !e1.day.includes(e0.n[0]) && e1.sets[0] === e0.sets[0] && JSON.stringify(await lock()) === JSON.stringify(L1), JSON.stringify(e1));
+      const ins = q.locator('.exopen .setrow').first().locator('input'); for (let i = 0; i < await ins.count(); i++) await ins.nth(i).fill('10'); await q.locator('.exopen button.done').first().click(); await q.waitForTimeout(150);
+      if (!await q.locator('.tools').count()) await q.locator('[data-act=exMore]').first().click(); await q.click('.tools .btn:has-text("Replace")'); await q.locator('.sheet .pick').first().click(); await q.waitForFunction(() => !document.querySelector('.modal')); await q.waitForTimeout(150);
+      const e2 = await ent();
+      check('with a set already logged: that set stays, the new exercise comes after it', e2.n[0] === pick3 && e2.sets[0] === 1 && e2.n.length === e1.n.length + 1, JSON.stringify(e2));
+      // Done again: the line is gone.
+      await db(async (d, y) => { const s = (await d.all('sessions')).find(s => s.status === 'active'); await d.del('sessions', s.id); const ex = (await d.all('exercises')).find(e => e.name === y), t = new Date(Date.now() - 36e5).toISOString().slice(0, 16); await d.put('sessions', { id: 'p3', start: t, end: t, status: 'done', source: 'app', location: 'Gym', entries: [{ exId: ex.id, order: 0, sets: [{ w: 20, r: 10, rL: 10, rR: 10, doneAt: t, drop: [] }] }] }); }, Y);
+      await q.goto('about:blank'); await q.goto(URL + '#/program'); await q.waitForSelector('.progseg'); await q.click('button[data-act=progDay][data-i="0"]');
+      check('done again, also outside the program: the line is gone', await sk() === 0);
+      await q.click(`.nm[data-n="${Y}"]`); await q.click('.tools .btn:has-text("Remove")'); await q.waitForTimeout(300);
+      check('Remove asks first, then it leaves every program day', (await q.evaluate(() => window.__dialogs.join(' '))).includes(`Remove ${Y}?`) && !(await lock()).flat().includes(Y));
+      await q.click('button[data-act=progEdit]');
+      check('both can be brought back in Change answers', await q.locator(`button[data-act=pfUnavoid][data-v="${X}"]`).count() === 1 && await q.locator(`button[data-act=pfUnavoid][data-v="${Y}"]`).count() === 1);
+      await q.goto('about:blank'); await q.setViewportSize({ width: 340, height: 700 }); await q.goto(URL + '#/program'); await q.waitForSelector('.progseg'); await q.locator('.list .nm').first().click();
+      check('a narrow phone: the four buttons fit, no sideways scroll', await q.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll('.tools .btn')].every(b => b.scrollWidth <= b.clientWidth)));
       await c.close();
     }
 

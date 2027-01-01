@@ -1,8 +1,15 @@
 // Recommendation engine. Rule-based first; context penalties switch to measured values once enough data exists.
-import { e1rm, parseLocal } from './util.js';
+import { e1rm, fmtDur, parseLocal } from './util.js';
 import { effStep } from './seed.js';
 
+// A carry (Farmers Walk) has a weight with metres or seconds in place of reps. Metres and seconds are never compared.
+export const isCarry = ex => ex?.format === 'carry';
+export const carryUnit = set => (set.m > 0 ? 'm' : set.sec > 0 ? 'sec' : null);
+export const unitsOf = ex => (isCarry(ex) ? ['m', 'sec'] : [null]);
+export const carryText = set => [set.m > 0 ? `${set.m} m` : '', set.sec > 0 ? fmtDur(set.sec) : ''].filter(Boolean).join(' · ') || '–';
+
 export const repsOf = (set, ex) => {
+  if (isCarry(ex)) return set[carryUnit(set)] ?? null;
   if (ex.unilateral || ex.perSide) {
     const v = [set.rL, set.rR].filter(x => x != null);
     if (v.length) return Math.min(...v);
@@ -16,7 +23,7 @@ export function entryBest(entry, ex) {
   let best = null;
   for (const s of workingSets(entry, ex)) {
     const r = repsOf(s, ex), w = s.w || 0;
-    const v = w > 0 ? e1rm(w, r) : r; // bodyweight: reps as score
+    const v = isCarry(ex) ? w || r : w > 0 ? e1rm(w, r) : r; // bodyweight: reps as score; a carry has no 1RM, so its weight
     if (!best || v > best.score) best = { w, r, score: v };
   }
   return best;
@@ -27,7 +34,7 @@ export function heaviestSet(entry, ex) {
   let top = null;
   for (const s of workingSets(entry, ex)) {
     const w = s.w || 0, r = repsOf(s, ex);
-    if (w > 0 && (!top || w > top.w || (w === top.w && r > top.r))) top = { w, r };
+    if (w > 0 && (!top || w > top.w || (w === top.w && r > top.r))) top = isCarry(ex) ? { w, r, text: carryText(s) } : { w, r };
   }
   return top;
 }
@@ -36,13 +43,13 @@ export function heaviestSet(entry, ex) {
 // "47.5 kg × 10, 10 · 45 kg × 11"; left/right as "R10/L9". Bodyweight sets show reps only.
 export function setsLine(entry, ex, unit = 'kg') {
   const two = ex.unilateral || ex.perSide;
-  const reps = s => (two && (s.rL != null || s.rR != null) ? `R${s.rR ?? '–'}/L${s.rL ?? '–'}` : `${s.r ?? '–'}`);
+  const reps = s => (isCarry(ex) ? carryText(s) : two && (s.rL != null || s.rR != null) ? `R${s.rR ?? '–'}/L${s.rL ?? '–'}` : `${s.r ?? '–'}`);
   const groups = [];
   for (const s of workingSets(entry, ex)) {
     const w = s.w || 0, g = groups[groups.length - 1];
     if (g && g.w === w) g.reps.push(reps(s)); else groups.push({ w, reps: [reps(s)] });
   }
-  return groups.map(g => (g.w ? `${+g.w.toFixed(2)} ${unit} × ${g.reps.join(', ')}` : `${g.reps.join(', ')} reps`)).join(' · ');
+  return groups.map(g => (g.w ? `${+g.w.toFixed(2)} ${unit} × ${g.reps.join(', ')}` : `${g.reps.join(', ')}${isCarry(ex) ? '' : ' reps'}`)).join(' · ');
 }
 
 // How many working sets met the planned target (weight and per-set reps).
@@ -65,25 +72,25 @@ export function targetHits(entry, ex) {
 const beats = (a, b) => !b || a.w > b.w || (a.w === b.w && a.r > b.r);
 const score = (s, ex) => ({ w: s.w || 0, r: repsOf(s, ex) });
 
-// Best set of an exercise in done sessions before this one, or null if never done.
-export function bestBefore(ex, sessions, session) {
+// Best set of an exercise in done sessions before this one, or null if never done. unit: for a carry, only sets in metres or in seconds.
+export function bestBefore(ex, sessions, session, unit = null) {
   let best = null;
   for (const x of sessions) {
     if (x.status !== 'done' || x.id === session.id || !(x.start < session.start)) continue;
     const e = x.entries.find(y => y.exId === ex.id);
     if (!e) continue;
-    for (const st of workingSets(e, ex)) { const sc = score(st, ex); if (beats(sc, best)) best = { ...sc, set: st, date: x.start }; }
+    for (const st of workingSets(e, ex)) { if (unit && carryUnit(st) !== unit) continue; const sc = score(st, ex); if (beats(sc, best)) best = { ...sc, set: st, date: x.start }; }
   }
   return best;
 }
 
 // Indexes (into `sets`) of the sets that set a new personal best, in order. Nothing if there is no earlier record.
-export function pbSets(sets, ex, prev) {
+export function pbSets(sets, ex, prev, unit = null) {
   if (!prev) return [];
   let best = prev; const out = [];
   sets.forEach((st, i) => {
     const r = repsOf(st, ex);
-    if (r == null || r <= 0) return;
+    if (r == null || r <= 0 || (unit && carryUnit(st) !== unit)) return;
     const sc = score(st, ex);
     if (beats(sc, best)) { out.push(i); best = sc; }
   });
@@ -102,9 +109,11 @@ export function sessionVerdict(session, sessions, exById) {
     if (!ex || ex.kind !== 'lift') continue;
     const th = targetHits(e, ex);
     if (th) { targets++; if (th.hit < th.sets) allHit = false; }
-    const prev = bestBefore(ex, sessions, session);
-    const idx = pbSets(e.sets || [], ex, prev);
-    if (idx.length) { const set = e.sets[idx[idx.length - 1]]; bests.push({ name: ex.name, ex, set, ...score(set, ex), prev }); }
+    for (const unit of unitsOf(ex)) {
+      const prev = bestBefore(ex, sessions, session, unit);
+      const idx = pbSets(e.sets || [], ex, prev, unit);
+      if (idx.length) { const set = e.sets[idx[idx.length - 1]]; bests.push({ name: ex.name, ex, set, ...score(set, ex), unit, prev }); }
+    }
   }
   if (bests.length) return { kind: 'best', title: 'You beat it today.', bests, best: bests[0] };
   if (targets && allHit) return { kind: 'nailed', title: 'You nailed it.', bests };
@@ -132,7 +141,7 @@ export function learnFactors(sessions, exercises) {
   for (const s of done) {
     for (const e of s.entries) {
       const ex = exById[e.exId];
-      if (!ex || ex.kind !== 'lift') continue;
+      if (!ex || ex.kind !== 'lift' || isCarry(ex)) continue;
       const b = entryBest(e, ex);
       if (!b) continue;
       const key = e.exId + '|' + s.location;
@@ -171,7 +180,7 @@ export function lastSummary(exId, sessions, beforeIso) {
  * returns { kind: 'rec'|'last'|'none', weight, reps (lowest set), repsBySet[], sets, reasons[], base }
  */
 export function recommend(ex, ctx, { sessions, runs = [], activities = [], learned = {} }) {
-  if (ex.kind !== 'lift') {
+  if (ex.kind !== 'lift' || isCarry(ex)) { // a carry has no reps to build on: it shows the last session
     const last = lastSummary(ex.id, sessions, ctx.start);
     return { kind: last ? 'last' : 'none', last, reasons: [] };
   }
